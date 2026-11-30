@@ -138,7 +138,7 @@ export function createDrizzleScheduleStore(db: Database): ScheduleStore {
     async create(taxiParkId, carId, actor: ScheduleActor, days: ScheduleDay[]) {
       const dates = days.map((day) => day.date);
       const taken = await db
-        .select({ workDate: scheduleRequestDay.workDate })
+        .select({ workDate: scheduleRequestDay.workDate, shift: scheduleRequestDay.shift })
         .from(scheduleRequestDay)
         .where(
           and(
@@ -147,8 +147,9 @@ export function createDrizzleScheduleStore(db: Database): ScheduleStore {
             inArray(scheduleRequestDay.workDate, dates),
           ),
         );
+      const takenSlots = new Set(taken.map((row) => `${row.workDate}:${row.shift}`));
 
-      if (taken.length > 0) {
+      if (days.some((day) => takenSlots.has(`${day.date}:${day.shift}`))) {
         return "conflict";
       }
 

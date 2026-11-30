@@ -165,8 +165,8 @@ export const scheduleRequestDay = pgTable(
   },
   (table) => [
     index("schedule_request_day_request_id_idx").on(table.requestId),
-    uniqueIndex("schedule_request_day_car_date_idx")
-      .on(table.carId, table.workDate)
+    uniqueIndex("schedule_request_day_car_date_shift_idx")
+      .on(table.carId, table.workDate, table.shift)
       .where(sql`${table.reserved} = true`),
   ],
 );
