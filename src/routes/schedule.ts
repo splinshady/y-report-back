@@ -164,7 +164,7 @@ function isCalendarDate(value: string): boolean {
 }
 
 function daysAreValid(days: ScheduleDay[]): boolean {
-  if (new Set(days.map((day) => day.date)).size !== days.length) {
+  if (new Set(days.map((day) => `${day.date}:${day.shift}`)).size !== days.length) {
     return false;
   }
 

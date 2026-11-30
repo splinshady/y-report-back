@@ -47,9 +47,9 @@ function createMemoryStore() {
       const taken = new Set(
         requests
           .filter((request) => request.carId === requestCarId && request.status !== "rejected")
-          .flatMap((request) => request.days.map((day) => day.date)),
+          .flatMap((request) => request.days.map((day) => `${day.date}:${day.shift}`)),
       );
-      if (days.some((day) => taken.has(day.date))) {
+      if (days.some((day) => taken.has(`${day.date}:${day.shift}`))) {
         return "conflict";
       }
 
@@ -209,10 +209,18 @@ describe("schedule requests", () => {
       days,
     });
 
-    const conflict = await app.request(apiPath(scheduleRequestsPath), {
+    const nightSameDate = await app.request(apiPath(scheduleRequestsPath), {
       method: "POST",
       headers: { ...asUser(approver), "content-type": "application/json" },
       body: JSON.stringify({ carId, days: [{ date: "2026-11-25", shift: "night" }] }),
+    });
+    expect(nightSameDate.status).toBe(201);
+    scheduleRequestSchema.parse(await nightSameDate.json());
+
+    const conflict = await app.request(apiPath(scheduleRequestsPath), {
+      method: "POST",
+      headers: { ...asUser(approver), "content-type": "application/json" },
+      body: JSON.stringify({ carId, days: [{ date: "2026-11-25", shift: "day" }] }),
     });
     expect(conflict.status).toBe(409);
     expect(await conflict.json()).toEqual({ error: "conflict" });
@@ -237,8 +245,8 @@ describe("schedule requests", () => {
 
     const listed = await app.request(requestsUrl(), { headers: asUser(creator) });
     const body = scheduleRequestsResponseSchema.parse(await listed.json());
-    expect(body.requests.map((item) => item.status)).toEqual(["approved", "requested"]);
-    expect(body.requests[1]?.id).toBe(otherRequest.id);
+    expect(body.requests.map((item) => item.status)).toEqual(["approved", "requested", "requested"]);
+    expect(body.requests[2]?.id).toBe(otherRequest.id);
 
     const again = await app.request(apiPath(scheduleRequestApprovePath, request.id), {
       method: "POST",
@@ -302,7 +310,7 @@ describe("schedule requests", () => {
         carId,
         days: [
           { date: "2026-11-25", shift: "day" },
-          { date: "2026-11-25", shift: "night" },
+          { date: "2026-11-25", shift: "day" },
         ],
       }),
     });
