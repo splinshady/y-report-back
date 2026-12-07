@@ -34,6 +34,10 @@ export const shiftReportSchema = z.object({
   cashStart: z.number(),
   cashEnd: z.number(),
   shiftTotal: z.number(),
+  driver: z.object({
+    name: z.string(),
+    image: z.string().nullable(),
+  }),
 });
 
 const shiftReportFieldCodeSchema = z.enum(["required", "number", "date", "image"]);
@@ -301,7 +305,7 @@ export function createShiftReportRoute(options: {
     date: string,
     shift: ShiftReportShift,
   ) => Promise<boolean>;
-  getSession: (headers: Headers) => Promise<{ id: string; name: string } | null>;
+  getSession: (headers: Headers) => Promise<{ id: string; name: string; image: string | null } | null>;
   getMembership: (headers: Headers) => Promise<ParkMembership | null>;
 }) {
   const route = new OpenAPIHono();
@@ -444,6 +448,11 @@ export function createShiftReportRoute(options: {
       cashEnd: parsed.cashEnd,
       shiftTotal: parsed.shiftTotal,
       photos: decoded,
+      driver: {
+        id: access.actor.id,
+        name: access.actor.name,
+        image: access.actor.image,
+      },
     });
     if (created === "conflict") {
       return c.json(shiftReportErrorSchema.parse({ error: "conflict", form: "duplicate" }), 409);

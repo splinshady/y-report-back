@@ -202,10 +202,12 @@ export const shiftReport = pgTable(
     photo3ContentType: text("photo_3_content_type").notNull(),
     photo4: bytea("photo_4").notNull(),
     photo4ContentType: text("photo_4_content_type").notNull(),
+    createdByUserId: text("created_by_user_id").references(() => user.id),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => [
     index("shift_report_taxi_park_id_idx").on(table.taxiParkId),
+    index("shift_report_created_by_user_id_idx").on(table.createdByUserId),
     uniqueIndex("shift_report_car_date_shift_idx").on(table.carId, table.workDate, table.shift),
     check("shift_report_shift_check", sql`${table.shift} in ('day', 'night')`),
   ],
@@ -220,6 +222,7 @@ export const userRelations = relations(user, ({ one, many }) => ({
   }),
   createdScheduleRequests: many(scheduleRequest, { relationName: "scheduleRequestCreator" }),
   approvedScheduleRequests: many(scheduleRequest, { relationName: "scheduleRequestApprover" }),
+  shiftReports: many(shiftReport),
 }));
 
 export const taxiParkRelations = relations(taxiPark, ({ many }) => ({
@@ -279,6 +282,10 @@ export const shiftReportRelations = relations(shiftReport, ({ one }) => ({
   car: one(car, {
     fields: [shiftReport.carId],
     references: [car.id],
+  }),
+  createdBy: one(user, {
+    fields: [shiftReport.createdByUserId],
+    references: [user.id],
   }),
 }));
 

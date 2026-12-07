@@ -131,6 +131,27 @@ function zeroNumbers() {
   };
 }
 
+function publicReport(report: StoredReport): ShiftReportRecord {
+  return {
+    id: report.id,
+    carId: report.carId,
+    date: report.date,
+    shift: report.shift,
+    mileageStart: report.mileageStart,
+    mileageEnd: report.mileageEnd,
+    cashless: report.cashless,
+    cash: report.cash,
+    discount: report.discount,
+    tip: report.tip,
+    wash: report.wash,
+    lineTime: report.lineTime,
+    cashStart: report.cashStart,
+    cashEnd: report.cashEnd,
+    shiftTotal: report.shiftTotal,
+    driver: report.driver,
+  };
+}
+
 function createMemoryStore() {
   const reports: StoredReport[] = [];
   const calls = { create: 0, read: 0, readPhoto: 0, list: 0, readById: 0 };
@@ -166,29 +187,14 @@ function createMemoryStore() {
         cashStart: draft.cashStart,
         cashEnd: draft.cashEnd,
         shiftTotal: draft.shiftTotal,
+        driver: { name: draft.driver.name, image: draft.driver.image },
         photos: draft.photos.map((item) => ({
           contentType: item.contentType,
           bytes: Buffer.from(item.bytes),
         })) as StoredReport["photos"],
       };
       reports.push(report);
-      return {
-        id: report.id,
-        carId: report.carId,
-        date: report.date,
-        shift: report.shift,
-        mileageStart: report.mileageStart,
-        mileageEnd: report.mileageEnd,
-        cashless: report.cashless,
-        cash: report.cash,
-        discount: report.discount,
-        tip: report.tip,
-        wash: report.wash,
-        lineTime: report.lineTime,
-        cashStart: report.cashStart,
-        cashEnd: report.cashEnd,
-        shiftTotal: report.shiftTotal,
-      };
+      return publicReport(report);
     },
     async list(taxiParkId, requestCarId) {
       calls.list += 1;
@@ -200,48 +206,12 @@ function createMemoryStore() {
           }
           return left.shift.localeCompare(right.shift);
         })
-        .map((report) => ({
-          id: report.id,
-          carId: report.carId,
-          date: report.date,
-          shift: report.shift,
-          mileageStart: report.mileageStart,
-          mileageEnd: report.mileageEnd,
-          cashless: report.cashless,
-          cash: report.cash,
-          discount: report.discount,
-          tip: report.tip,
-          wash: report.wash,
-          lineTime: report.lineTime,
-          cashStart: report.cashStart,
-          cashEnd: report.cashEnd,
-          shiftTotal: report.shiftTotal,
-        }));
+        .map(publicReport);
     },
     async readById(taxiParkId, reportId) {
       calls.readById += 1;
       const report = reports.find((item) => item.taxiParkId === taxiParkId && item.id === reportId);
-      if (!report) {
-        return null;
-      }
-
-      return {
-        id: report.id,
-        carId: report.carId,
-        date: report.date,
-        shift: report.shift,
-        mileageStart: report.mileageStart,
-        mileageEnd: report.mileageEnd,
-        cashless: report.cashless,
-        cash: report.cash,
-        discount: report.discount,
-        tip: report.tip,
-        wash: report.wash,
-        lineTime: report.lineTime,
-        cashStart: report.cashStart,
-        cashEnd: report.cashEnd,
-        shiftTotal: report.shiftTotal,
-      };
+      return report ? publicReport(report) : null;
     },
     async read(taxiParkId, requestCarId, date, shift) {
       calls.read += 1;
@@ -252,27 +222,7 @@ function createMemoryStore() {
           item.date === date &&
           item.shift === shift,
       );
-      if (!report) {
-        return null;
-      }
-
-      return {
-        id: report.id,
-        carId: report.carId,
-        date: report.date,
-        shift: report.shift,
-        mileageStart: report.mileageStart,
-        mileageEnd: report.mileageEnd,
-        cashless: report.cashless,
-        cash: report.cash,
-        discount: report.discount,
-        tip: report.tip,
-        wash: report.wash,
-        lineTime: report.lineTime,
-        cashStart: report.cashStart,
-        cashEnd: report.cashEnd,
-        shiftTotal: report.shiftTotal,
-      };
+      return report ? publicReport(report) : null;
     },
     async readPhoto(taxiParkId, reportId, slot: ShiftReportSlot) {
       calls.readPhoto += 1;
@@ -319,7 +269,7 @@ function createApp(store: ShiftReportStore, shifts: ShiftInput[]) {
           return null;
         }
 
-        return { id, name: decodeURIComponent(name) };
+        return { id, name: decodeURIComponent(name), image: null };
       },
       getMembership: async (headers) => {
         const taxiParkId = headers.get("x-park-id");
@@ -451,6 +401,7 @@ describe("shift report", () => {
       date: todayKey,
       shift: "day",
       ...zeroNumbers(),
+      driver: { name: owner.name, image: null },
     });
     expect(await read.json()).toMatchObject(zeroNumbers());
   });
@@ -590,6 +541,7 @@ describe("shift report", () => {
       date: todayKey,
       shift: "day",
       ...enteredNumbers,
+      driver: { name: owner.name, image: null },
     });
 
     const photo = await app.request(apiPath(shiftReportPhotoPath, { id: body.id, slot: "2" }), {

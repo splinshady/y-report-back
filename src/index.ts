@@ -32,7 +32,7 @@ const getSession = async (headers: Headers) => {
     return null;
   }
 
-  return { id: session.user.id, name: session.user.name };
+  return { id: session.user.id, name: session.user.name, image: session.user.image ?? null };
 };
 
 const getMembership = async (headers: Headers) => {

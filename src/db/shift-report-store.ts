@@ -1,6 +1,6 @@
 import { and, asc, desc, eq } from "drizzle-orm";
 import { createDb } from "./client.js";
-import { scheduleRequest, scheduleRequestDay, shiftReport } from "./schema.js";
+import { scheduleRequest, scheduleRequestDay, shiftReport, user } from "./schema.js";
 import type {
   ShiftReportDraft,
   ShiftReportPhoto,
@@ -48,6 +48,8 @@ function recordFromRow(row: {
   cashStart: number;
   cashEnd: number;
   shiftTotal: number;
+  driverName: string | null;
+  driverImage: string | null;
 }): ShiftReportRecord {
   if (!isShift(row.shift)) {
     throw new Error("Stored shift report is invalid");
@@ -69,6 +71,10 @@ function recordFromRow(row: {
     cashStart: row.cashStart,
     cashEnd: row.cashEnd,
     shiftTotal: row.shiftTotal,
+    driver: {
+      name: row.driverName ?? "",
+      image: row.driverImage ?? null,
+    },
   };
 }
 
@@ -88,6 +94,8 @@ const reportColumns = {
   cashStart: shiftReport.cashStart,
   cashEnd: shiftReport.cashEnd,
   shiftTotal: shiftReport.shiftTotal,
+  driverName: user.name,
+  driverImage: user.image,
 };
 
 async function readReport(
@@ -100,6 +108,7 @@ async function readReport(
   const rows = await db
     .select(reportColumns)
     .from(shiftReport)
+    .leftJoin(user, eq(shiftReport.createdByUserId, user.id))
     .where(
       and(
         eq(shiftReport.taxiParkId, taxiParkId),
@@ -178,6 +187,7 @@ export function createDrizzleShiftReportStore(db: Database): ShiftReportStore {
           carId: draft.carId,
           workDate: draft.date,
           shift: draft.shift,
+          createdByUserId: draft.driver.id,
           mileageStart: draft.mileageStart,
           mileageEnd: draft.mileageEnd,
           cashless: draft.cashless,
@@ -217,6 +227,7 @@ export function createDrizzleShiftReportStore(db: Database): ShiftReportStore {
       const rows = await db
         .select(reportColumns)
         .from(shiftReport)
+        .leftJoin(user, eq(shiftReport.createdByUserId, user.id))
         .where(and(eq(shiftReport.taxiParkId, taxiParkId), eq(shiftReport.carId, carId)))
         .orderBy(desc(shiftReport.workDate), asc(shiftReport.shift));
 
@@ -227,6 +238,7 @@ export function createDrizzleShiftReportStore(db: Database): ShiftReportStore {
       const rows = await db
         .select(reportColumns)
         .from(shiftReport)
+        .leftJoin(user, eq(shiftReport.createdByUserId, user.id))
         .where(and(eq(shiftReport.taxiParkId, taxiParkId), eq(shiftReport.id, reportId)))
         .limit(1);
 

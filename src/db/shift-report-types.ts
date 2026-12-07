@@ -21,11 +21,17 @@ export type ShiftReportNumbers = {
   shiftTotal: number;
 };
 
+export type ShiftReportDriver = {
+  name: string;
+  image: string | null;
+};
+
 export type ShiftReportRecord = ShiftReportNumbers & {
   id: string;
   carId: string;
   date: string;
   shift: ShiftReportShift;
+  driver: ShiftReportDriver;
 };
 
 export type ShiftReportDraft = ShiftReportNumbers & {
@@ -33,6 +39,7 @@ export type ShiftReportDraft = ShiftReportNumbers & {
   date: string;
   shift: ShiftReportShift;
   photos: [ShiftReportPhoto, ShiftReportPhoto, ShiftReportPhoto, ShiftReportPhoto];
+  driver: ShiftReportDriver & { id: string };
 };
 
 export type ShiftReportStore = {
