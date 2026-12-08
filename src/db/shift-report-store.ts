@@ -47,7 +47,10 @@ function recordFromRow(row: {
   lineTime: number;
   cashStart: number;
   cashEnd: number;
+  fuel: number;
+  cashTips: number | null;
   shiftTotal: number;
+  createdByUserId: string | null;
   driverName: string | null;
   driverImage: string | null;
 }): ShiftReportRecord {
@@ -70,7 +73,10 @@ function recordFromRow(row: {
     lineTime: row.lineTime,
     cashStart: row.cashStart,
     cashEnd: row.cashEnd,
+    fuel: row.fuel,
+    cashTips: row.cashTips,
     shiftTotal: row.shiftTotal,
+    createdByUserId: row.createdByUserId,
     driver: {
       name: row.driverName ?? "",
       image: row.driverImage ?? null,
@@ -93,7 +99,10 @@ const reportColumns = {
   lineTime: shiftReport.lineTime,
   cashStart: shiftReport.cashStart,
   cashEnd: shiftReport.cashEnd,
+  fuel: shiftReport.fuel,
+  cashTips: shiftReport.cashTips,
   shiftTotal: shiftReport.shiftTotal,
+  createdByUserId: shiftReport.createdByUserId,
   driverName: user.name,
   driverImage: user.image,
 };
@@ -222,6 +231,8 @@ export function createDrizzleShiftReportStore(db: Database): ShiftReportStore {
           lineTime: draft.lineTime,
           cashStart: draft.cashStart,
           cashEnd: draft.cashEnd,
+          fuel: draft.fuel,
+          cashTips: draft.cashTips,
           shiftTotal: draft.shiftTotal,
           photo1: first.bytes,
           photo1ContentType: first.contentType,

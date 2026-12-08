@@ -72,6 +72,8 @@ const enteredNumbers = {
   lineTime: 8.5,
   cashStart: 50,
   cashEnd: 70,
+  fuel: 12,
+  cashTips: 4,
   shiftTotal: 7,
 };
 
@@ -127,6 +129,8 @@ function zeroNumbers() {
     lineTime: 0,
     cashStart: 0,
     cashEnd: 0,
+    fuel: 0,
+    cashTips: 0,
     shiftTotal: 0,
   };
 }
@@ -147,7 +151,10 @@ function publicReport(report: StoredReport): ShiftReportRecord {
     lineTime: report.lineTime,
     cashStart: report.cashStart,
     cashEnd: report.cashEnd,
+    fuel: report.fuel,
+    cashTips: report.cashTips,
     shiftTotal: report.shiftTotal,
+    createdByUserId: report.createdByUserId,
     driver: report.driver,
   };
 }
@@ -186,7 +193,10 @@ function createMemoryStore() {
         lineTime: draft.lineTime,
         cashStart: draft.cashStart,
         cashEnd: draft.cashEnd,
+        fuel: draft.fuel,
+        cashTips: draft.cashTips,
         shiftTotal: draft.shiftTotal,
+        createdByUserId: draft.driver.id,
         driver: { name: draft.driver.name, image: draft.driver.image },
         photos: draft.photos.map((item) => ({
           contentType: item.contentType,
@@ -385,7 +395,7 @@ describe("shift report", () => {
   it("ноль сохраняется и читается", async () => {
     const memory = createMemoryStore();
     const app = createApp(memory.store, [approved(carId, todayKey, "day")]);
-    const body = { ...reportBody(), ...zeroNumbers() };
+    const body = { ...reportBody(), ...zeroNumbers(), cashTips: null };
 
     const created = await app.request(
       apiPath(shiftReportsPath),
@@ -401,9 +411,10 @@ describe("shift report", () => {
       date: todayKey,
       shift: "day",
       ...zeroNumbers(),
+      cashTips: null,
       driver: { name: owner.name, image: null },
     });
-    expect(await read.json()).toMatchObject(zeroNumbers());
+    expect(await read.json()).toMatchObject({ ...zeroNumbers(), cashTips: null });
   });
 
   it("без любого из четырёх фото отчёт не создаётся", async () => {
@@ -546,8 +557,18 @@ describe("shift report", () => {
 
     const savedDay = await app.request(reportUrl(carId, todayKey, "day"), { headers: asUser(owner) });
     const savedNight = await app.request(reportUrl(carId, todayKey, "night"), { headers: asUser(worker) });
-    expect(await savedDay.json()).toMatchObject({ shift: "day", shiftTotal: enteredNumbers.shiftTotal });
-    expect(await savedNight.json()).toMatchObject({ shift: "night", shiftTotal: enteredNumbers.shiftTotal });
+    const ownerReadsNight = await app.request(reportUrl(carId, todayKey, "night"), { headers: asUser(owner) });
+    expect(await savedDay.json()).toMatchObject({
+      shift: "day",
+      shiftTotal: enteredNumbers.shiftTotal,
+      cashTips: enteredNumbers.cashTips,
+    });
+    expect(await savedNight.json()).toMatchObject({
+      shift: "night",
+      shiftTotal: enteredNumbers.shiftTotal,
+      cashTips: enteredNumbers.cashTips,
+    });
+    expect(await ownerReadsNight.json()).toMatchObject({ cashTips: null, fuel: enteredNumbers.fuel });
     expect(memory.reports.filter((report) => report.carId === carId && report.shift === "day")).toHaveLength(1);
   });
 

@@ -193,6 +193,8 @@ export const shiftReport = pgTable(
     lineTime: doublePrecision("line_time").notNull(),
     cashStart: doublePrecision("cash_start").notNull(),
     cashEnd: doublePrecision("cash_end").notNull(),
+    fuel: doublePrecision("fuel").notNull().default(0),
+    cashTips: doublePrecision("cash_tips"),
     shiftTotal: doublePrecision("shift_total").notNull(),
     photo1: bytea("photo_1").notNull(),
     photo1ContentType: text("photo_1_content_type").notNull(),

@@ -1,6 +1,7 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type {
   ShiftReportPhoto,
+  ShiftReportRecord,
   ShiftReportShift,
   ShiftReportSlot,
   ShiftReportStore,
@@ -33,6 +34,8 @@ export const shiftReportSchema = z.object({
   lineTime: z.number(),
   cashStart: z.number(),
   cashEnd: z.number(),
+  fuel: z.number(),
+  cashTips: z.number().nullable(),
   shiftTotal: z.number(),
   driver: z.object({
     name: z.string(),
@@ -53,6 +56,8 @@ const shiftReportNumberKeys = [
   "lineTime",
   "cashStart",
   "cashEnd",
+  "fuel",
+  "cashTips",
   "shiftTotal",
 ] as const;
 
@@ -85,6 +90,8 @@ const shiftReportFieldsSchema = z.object({
   lineTime: shiftReportFieldCodeSchema.optional(),
   cashStart: shiftReportFieldCodeSchema.optional(),
   cashEnd: shiftReportFieldCodeSchema.optional(),
+  fuel: shiftReportFieldCodeSchema.optional(),
+  cashTips: shiftReportFieldCodeSchema.optional(),
   shiftTotal: shiftReportFieldCodeSchema.optional(),
   photo1: shiftReportFieldCodeSchema.optional(),
   photo2: shiftReportFieldCodeSchema.optional(),
@@ -120,6 +127,8 @@ const createShiftReportBodySchema = z.object({
   lineTime: z.number(),
   cashStart: z.number(),
   cashEnd: z.number(),
+  fuel: z.number(),
+  cashTips: z.number().nullable(),
   shiftTotal: z.number(),
   photos: z.array(photoFileSchema).min(shiftReportPhotoMin).max(shiftReportPhotoMax),
 });
@@ -234,6 +243,15 @@ function assignIssue(fields: ShiftReportFieldErrors, path: PropertyKey[], raw: R
     return;
   }
 
+  if (head === "cashTips") {
+    const value = raw.cashTips;
+    if (value == null || value === "") {
+      return;
+    }
+    fields.cashTips = "number";
+    return;
+  }
+
   if (isNumberKey(head)) {
     const value = raw[head];
     fields[head] = value == null || value === "" ? "required" : "number";
@@ -308,6 +326,13 @@ function readShift(value: string | undefined): ShiftReportShift | null {
   return null;
 }
 
+function forViewer(report: ShiftReportRecord, viewerId: string) {
+  return {
+    ...report,
+    cashTips: report.createdByUserId === viewerId ? report.cashTips : null,
+  };
+}
+
 function readSlot(value: string | undefined): ShiftReportSlot | null {
   const slot = Number(value);
   if (!Number.isInteger(slot) || slot < 1 || slot > shiftReportPhotoMax) {
@@ -372,7 +397,12 @@ export function createShiftReportRoute(options: {
 
     if (dateQuery == null && shiftQuery == null) {
       const reports = await options.store.list(access.membership.taxiParkId, car.id);
-      return c.json(shiftReportListSchema.parse({ reports }), 200);
+      return c.json(
+        shiftReportListSchema.parse({
+          reports: reports.map((report) => forViewer(report, access.actor.id)),
+        }),
+        200,
+      );
     }
 
     const date = dateQuery?.trim() ?? "";
@@ -386,7 +416,7 @@ export function createShiftReportRoute(options: {
       return c.json({ error: "missing" as const }, 404);
     }
 
-    return c.json(shiftReportSchema.parse(report), 200);
+    return c.json(shiftReportSchema.parse(forViewer(report, access.actor.id)), 200);
   });
 
   route.openapi(readShiftReportByIdRoute, async (c) => {
@@ -407,7 +437,7 @@ export function createShiftReportRoute(options: {
       return c.json({ error: "missing" as const }, 404);
     }
 
-    return c.json(shiftReportSchema.parse(report), 200);
+    return c.json(shiftReportSchema.parse(forViewer(report, access.actor.id)), 200);
   });
 
   route.openapi(createShiftReportRouteDef, async (c) => {
@@ -467,6 +497,8 @@ export function createShiftReportRoute(options: {
       lineTime: parsed.lineTime,
       cashStart: parsed.cashStart,
       cashEnd: parsed.cashEnd,
+      fuel: parsed.fuel,
+      cashTips: parsed.cashTips,
       shiftTotal: parsed.shiftTotal,
       photos: decoded,
       driver: {
@@ -479,7 +511,7 @@ export function createShiftReportRoute(options: {
       return c.json(shiftReportErrorSchema.parse({ error: "conflict", form: "duplicate" }), 409);
     }
 
-    return c.json(shiftReportSchema.parse(created), 201);
+    return c.json(shiftReportSchema.parse(forViewer(created, access.actor.id)), 201);
   });
 
   route.get(shiftReportPhotoPath.replaceAll("{id}", ":id").replaceAll("{slot}", ":slot"), async (c) => {

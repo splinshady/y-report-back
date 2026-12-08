@@ -18,6 +18,8 @@ export type ShiftReportNumbers = {
   lineTime: number;
   cashStart: number;
   cashEnd: number;
+  fuel: number;
+  cashTips: number | null;
   shiftTotal: number;
 };
 
@@ -31,6 +33,7 @@ export type ShiftReportRecord = ShiftReportNumbers & {
   carId: string;
   date: string;
   shift: ShiftReportShift;
+  createdByUserId: string | null;
   driver: ShiftReportDriver;
 };
 
