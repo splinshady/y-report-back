@@ -123,30 +123,45 @@ async function readReport(
   return row ? recordFromRow(row) : null;
 }
 
-function photoFromRow(
-  row: {
-    photo1: Buffer;
-    photo1ContentType: string;
-    photo2: Buffer;
-    photo2ContentType: string;
-    photo3: Buffer;
-    photo3ContentType: string;
-    photo4: Buffer;
-    photo4ContentType: string;
-  },
-  slot: ShiftReportSlot,
-): ShiftReportPhoto {
-  if (slot === 1) {
-    return { contentType: row.photo1ContentType, bytes: row.photo1 };
-  }
-  if (slot === 2) {
-    return { contentType: row.photo2ContentType, bytes: row.photo2 };
-  }
-  if (slot === 3) {
-    return { contentType: row.photo3ContentType, bytes: row.photo3 };
+type StoredPhotoRow = {
+  photo1: Buffer | null;
+  photo1ContentType: string | null;
+  photo2: Buffer | null;
+  photo2ContentType: string | null;
+  photo3: Buffer | null;
+  photo3ContentType: string | null;
+  photo4: Buffer | null;
+  photo4ContentType: string | null;
+  photo5: Buffer | null;
+  photo5ContentType: string | null;
+  photo6: Buffer | null;
+  photo6ContentType: string | null;
+  photo7: Buffer | null;
+  photo7ContentType: string | null;
+  photo8: Buffer | null;
+  photo8ContentType: string | null;
+  photo9: Buffer | null;
+  photo9ContentType: string | null;
+  photo10: Buffer | null;
+  photo10ContentType: string | null;
+};
+
+function photoFromRow(row: StoredPhotoRow, slot: ShiftReportSlot): ShiftReportPhoto | null {
+  const bytes = row[`photo${slot}`];
+  const contentType = row[`photo${slot}ContentType`];
+  if (!bytes || !contentType) {
+    return null;
   }
 
-  return { contentType: row.photo4ContentType, bytes: row.photo4 };
+  return { contentType, bytes };
+}
+
+function optionalPhoto(photos: ShiftReportPhoto[], index: number) {
+  const photo = photos[index];
+  return {
+    bytes: photo?.bytes ?? null,
+    contentType: photo?.contentType ?? null,
+  };
 }
 
 export async function hasApprovedShift(
@@ -179,6 +194,15 @@ export function createDrizzleShiftReportStore(db: Database): ShiftReportStore {
     async create(taxiParkId, draft: ShiftReportDraft) {
       const id = crypto.randomUUID();
       const [first, second, third, fourth] = draft.photos;
+      if (!first || !second || !third || !fourth) {
+        throw new Error("Shift report photo count is invalid");
+      }
+      const fifth = optionalPhoto(draft.photos, 4);
+      const sixth = optionalPhoto(draft.photos, 5);
+      const seventh = optionalPhoto(draft.photos, 6);
+      const eighth = optionalPhoto(draft.photos, 7);
+      const ninth = optionalPhoto(draft.photos, 8);
+      const tenth = optionalPhoto(draft.photos, 9);
 
       try {
         await db.insert(shiftReport).values({
@@ -207,6 +231,18 @@ export function createDrizzleShiftReportStore(db: Database): ShiftReportStore {
           photo3ContentType: third.contentType,
           photo4: fourth.bytes,
           photo4ContentType: fourth.contentType,
+          photo5: fifth.bytes,
+          photo5ContentType: fifth.contentType,
+          photo6: sixth.bytes,
+          photo6ContentType: sixth.contentType,
+          photo7: seventh.bytes,
+          photo7ContentType: seventh.contentType,
+          photo8: eighth.bytes,
+          photo8ContentType: eighth.contentType,
+          photo9: ninth.bytes,
+          photo9ContentType: ninth.contentType,
+          photo10: tenth.bytes,
+          photo10ContentType: tenth.contentType,
         });
       } catch (error) {
         if (isUniqueViolation(error)) {
@@ -261,6 +297,18 @@ export function createDrizzleShiftReportStore(db: Database): ShiftReportStore {
           photo3ContentType: shiftReport.photo3ContentType,
           photo4: shiftReport.photo4,
           photo4ContentType: shiftReport.photo4ContentType,
+          photo5: shiftReport.photo5,
+          photo5ContentType: shiftReport.photo5ContentType,
+          photo6: shiftReport.photo6,
+          photo6ContentType: shiftReport.photo6ContentType,
+          photo7: shiftReport.photo7,
+          photo7ContentType: shiftReport.photo7ContentType,
+          photo8: shiftReport.photo8,
+          photo8ContentType: shiftReport.photo8ContentType,
+          photo9: shiftReport.photo9,
+          photo9ContentType: shiftReport.photo9ContentType,
+          photo10: shiftReport.photo10,
+          photo10ContentType: shiftReport.photo10ContentType,
         })
         .from(shiftReport)
         .where(and(eq(shiftReport.id, reportId), eq(shiftReport.taxiParkId, taxiParkId)))
@@ -271,7 +319,7 @@ export function createDrizzleShiftReportStore(db: Database): ShiftReportStore {
         return "missing";
       }
 
-      return photoFromRow(row, slot);
+      return photoFromRow(row, slot) ?? "missing";
     },
   };
 }

@@ -56,7 +56,22 @@ const shiftReportNumberKeys = [
   "shiftTotal",
 ] as const;
 
-const shiftReportPhotoKeys = ["photo1", "photo2", "photo3", "photo4"] as const;
+const shiftReportPhotoMin = 4;
+
+const shiftReportPhotoMax = 10;
+
+const shiftReportPhotoKeys = [
+  "photo1",
+  "photo2",
+  "photo3",
+  "photo4",
+  "photo5",
+  "photo6",
+  "photo7",
+  "photo8",
+  "photo9",
+  "photo10",
+] as const;
 
 const shiftReportFieldsSchema = z.object({
   date: shiftReportFieldCodeSchema.optional(),
@@ -75,6 +90,12 @@ const shiftReportFieldsSchema = z.object({
   photo2: shiftReportFieldCodeSchema.optional(),
   photo3: shiftReportFieldCodeSchema.optional(),
   photo4: shiftReportFieldCodeSchema.optional(),
+  photo5: shiftReportFieldCodeSchema.optional(),
+  photo6: shiftReportFieldCodeSchema.optional(),
+  photo7: shiftReportFieldCodeSchema.optional(),
+  photo8: shiftReportFieldCodeSchema.optional(),
+  photo9: shiftReportFieldCodeSchema.optional(),
+  photo10: shiftReportFieldCodeSchema.optional(),
 });
 
 const shiftReportErrorSchema = z.object({
@@ -100,7 +121,7 @@ const createShiftReportBodySchema = z.object({
   cashStart: z.number(),
   cashEnd: z.number(),
   shiftTotal: z.number(),
-  photos: z.tuple([photoFileSchema, photoFileSchema, photoFileSchema, photoFileSchema]),
+  photos: z.array(photoFileSchema).min(shiftReportPhotoMin).max(shiftReportPhotoMax),
 });
 
 const errorResponse = {
@@ -230,11 +251,15 @@ function assignIssue(fields: ShiftReportFieldErrors, path: PropertyKey[], raw: R
     if (!key) {
       return;
     }
-    fields[key] = photos[index] == null ? "required" : "image";
+    fields[key] = index < shiftReportPhotoMin && photos[index] == null ? "required" : "image";
     return;
   }
 
-  for (let slot = 0; slot < shiftReportPhotoKeys.length; slot += 1) {
+  if (photos.length > shiftReportPhotoMax) {
+    return;
+  }
+
+  for (let slot = 0; slot < shiftReportPhotoMin; slot += 1) {
     const key = photoField(slot);
     if (key && photos[slot] == null) {
       fields[key] = "required";
@@ -284,11 +309,12 @@ function readShift(value: string | undefined): ShiftReportShift | null {
 }
 
 function readSlot(value: string | undefined): ShiftReportSlot | null {
-  if (value === "1" || value === "2" || value === "3" || value === "4") {
-    return Number(value) as ShiftReportSlot;
+  const slot = Number(value);
+  if (!Number.isInteger(slot) || slot < 1 || slot > shiftReportPhotoMax) {
+    return null;
   }
 
-  return null;
+  return slot as ShiftReportSlot;
 }
 
 type ParkMembership = {
@@ -411,12 +437,7 @@ export function createShiftReportRoute(options: {
       return c.json(invalidBody(photoErrors), 400);
     }
 
-    const decoded = photos as [
-      ShiftReportPhoto,
-      ShiftReportPhoto,
-      ShiftReportPhoto,
-      ShiftReportPhoto,
-    ];
+    const decoded = photos as ShiftReportPhoto[];
     const car = await options.findCar(access.membership.taxiParkId, parsed.carId.trim());
     if (!car) {
       return c.json({ error: "missing" as const }, 404);

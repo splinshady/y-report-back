@@ -1,6 +1,6 @@
 export type ShiftReportShift = "day" | "night";
 
-export type ShiftReportSlot = 1 | 2 | 3 | 4;
+export type ShiftReportSlot = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 
 export type ShiftReportPhoto = {
   contentType: string;
@@ -38,7 +38,7 @@ export type ShiftReportDraft = ShiftReportNumbers & {
   carId: string;
   date: string;
   shift: ShiftReportShift;
-  photos: [ShiftReportPhoto, ShiftReportPhoto, ShiftReportPhoto, ShiftReportPhoto];
+  photos: ShiftReportPhoto[];
   driver: ShiftReportDriver & { id: string };
 };
 

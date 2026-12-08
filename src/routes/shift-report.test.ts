@@ -36,7 +36,7 @@ type ShiftInput = {
 
 type StoredReport = ShiftReportRecord & {
   taxiParkId: string;
-  photos: [ShiftReportPhoto, ShiftReportPhoto, ShiftReportPhoto, ShiftReportPhoto];
+  photos: ShiftReportPhoto[];
 };
 
 const pngBase64 =
@@ -191,7 +191,7 @@ function createMemoryStore() {
         photos: draft.photos.map((item) => ({
           contentType: item.contentType,
           bytes: Buffer.from(item.bytes),
-        })) as StoredReport["photos"],
+        })),
       };
       reports.push(report);
       return publicReport(report);
@@ -428,6 +428,31 @@ describe("shift report", () => {
     expect(invalid.status).toBe(400);
     expect(await invalid.json()).toEqual({ error: "invalid", fields: { photo4: "image" } });
     expect(memory.calls.create).toBe(0);
+
+    const tooMany = reportBody({
+      photos: Array.from({ length: 11 }, () => photoFile()),
+    });
+    const rejected = await app.request(
+      apiPath(shiftReportsPath),
+      jsonRequest(owner, { taxiParkId: parkId, role: "owner" }, tooMany),
+    );
+    expect(rejected.status).toBe(400);
+    expect(memory.calls.create).toBe(0);
+
+    const extra = reportBody({
+      photos: [photoFile(), photoFile(), photoFile(), photoFile(), photoFile()],
+    });
+    const created = await app.request(
+      apiPath(shiftReportsPath),
+      jsonRequest(owner, { taxiParkId: parkId, role: "owner" }, extra),
+    );
+    expect(created.status).toBe(201);
+    const stored = memory.reports[0];
+    expect(stored?.photos).toHaveLength(5);
+    const fifth = await app.request(apiPath(shiftReportPhotoPath, { id: stored?.id ?? "", slot: "5" }), {
+      headers: asUser(owner),
+    });
+    expect(fifth.status).toBe(200);
   });
 
   it("неутверждённая смена не создаёт отчёт", async () => {
