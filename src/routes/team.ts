@@ -1,0 +1,193 @@
+import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import { classifyDriverQuery, type TeamStore } from "../db/team-store.js";
+
+export const teamDriversPath = "/team/drivers";
+export const teamDriverExcludePath = "/team/drivers/{userId}/exclude";
+export const teamDriverReturnPath = "/team/drivers/{userId}/return";
+
+export const driverSchema = z.object({
+  userId: z.string(),
+  name: z.string(),
+  phone: z.string().nullable(),
+  email: z.string(),
+});
+
+export const driversResponseSchema = z.object({
+  current: z.array(driverSchema),
+  former: z.array(driverSchema),
+});
+
+const teamErrorSchema = z.object({
+  error: z.enum(["unauthorized", "forbidden", "invalid", "conflict", "missing"]),
+});
+
+const addDriverBodySchema = z.object({
+  query: z.string(),
+});
+
+const errorResponse = {
+  description: "Водителя нельзя изменить",
+  content: {
+    "application/json": {
+      schema: teamErrorSchema,
+    },
+  },
+} as const;
+
+const driverResponse = {
+  description: "Водитель",
+  content: {
+    "application/json": {
+      schema: driverSchema,
+    },
+  },
+} as const;
+
+const listRoute = createRoute({
+  method: "get",
+  path: teamDriversPath,
+  responses: {
+    200: {
+      description: "Водители таксопарка",
+      content: {
+        "application/json": {
+          schema: driversResponseSchema,
+        },
+      },
+    },
+    401: errorResponse,
+    403: errorResponse,
+  },
+});
+
+const addRoute = createRoute({
+  method: "post",
+  path: teamDriversPath,
+  responses: {
+    201: {
+      description: "Работник добавлен",
+      content: {
+        "application/json": {
+          schema: driverSchema,
+        },
+      },
+    },
+    400: errorResponse,
+    401: errorResponse,
+    403: errorResponse,
+    404: errorResponse,
+    409: errorResponse,
+  },
+});
+
+const excludeRoute = createRoute({
+  method: "post",
+  path: teamDriverExcludePath,
+  responses: {
+    200: driverResponse,
+    401: errorResponse,
+    403: errorResponse,
+    404: errorResponse,
+  },
+});
+
+const returnRoute = createRoute({
+  method: "post",
+  path: teamDriverReturnPath,
+  responses: {
+    200: driverResponse,
+    401: errorResponse,
+    403: errorResponse,
+    404: errorResponse,
+    409: errorResponse,
+  },
+});
+
+export function createTeamRoute(options: {
+  store: TeamStore;
+  getSession: (headers: Headers) => Promise<{ id: string } | null>;
+}) {
+  const route = new OpenAPIHono();
+
+  route.openapi(listRoute, async (c) => {
+    const actor = await options.getSession(c.req.raw.headers);
+    if (!actor) {
+      return c.json({ error: "unauthorized" as const }, 401);
+    }
+
+    const lists = await options.store.listDrivers(actor.id);
+    if (lists === "forbidden") {
+      return c.json({ error: "forbidden" as const }, 403);
+    }
+
+    return c.json(driversResponseSchema.parse(lists), 200);
+  });
+
+  route.openapi(addRoute, async (c) => {
+    const actor = await options.getSession(c.req.raw.headers);
+    if (!actor) {
+      return c.json({ error: "unauthorized" as const }, 401);
+    }
+
+    const json: unknown = await c.req.json().catch(() => null);
+    const parsed = addDriverBodySchema.safeParse(json);
+    if (!parsed.success || classifyDriverQuery(parsed.data.query).kind === "invalid") {
+      return c.json({ error: "invalid" as const }, 400);
+    }
+
+    const added = await options.store.addDriver(actor.id, parsed.data.query);
+    if (added === "forbidden") {
+      return c.json({ error: "forbidden" as const }, 403);
+    }
+    if (added === "invalid") {
+      return c.json({ error: "invalid" as const }, 400);
+    }
+    if (added === "missing") {
+      return c.json({ error: "missing" as const }, 404);
+    }
+    if (added === "conflict") {
+      return c.json({ error: "conflict" as const }, 409);
+    }
+
+    return c.json(driverSchema.parse(added), 201);
+  });
+
+  route.openapi(excludeRoute, async (c) => {
+    const actor = await options.getSession(c.req.raw.headers);
+    if (!actor) {
+      return c.json({ error: "unauthorized" as const }, 401);
+    }
+
+    const excluded = await options.store.excludeDriver(actor.id, c.req.param("userId"));
+    if (excluded === "forbidden") {
+      return c.json({ error: "forbidden" as const }, 403);
+    }
+    if (excluded === "missing") {
+      return c.json({ error: "missing" as const }, 404);
+    }
+
+    return c.json(driverSchema.parse(excluded), 200);
+  });
+
+  route.openapi(returnRoute, async (c) => {
+    const actor = await options.getSession(c.req.raw.headers);
+    if (!actor) {
+      return c.json({ error: "unauthorized" as const }, 401);
+    }
+
+    const returned = await options.store.returnDriver(actor.id, c.req.param("userId"));
+    if (returned === "forbidden") {
+      return c.json({ error: "forbidden" as const }, 403);
+    }
+    if (returned === "missing") {
+      return c.json({ error: "missing" as const }, 404);
+    }
+    if (returned === "conflict") {
+      return c.json({ error: "conflict" as const }, 409);
+    }
+
+    return c.json(driverSchema.parse(returned), 200);
+  });
+
+  return route;
+}

@@ -2,7 +2,6 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { TaxiParkStore } from "../db/taxi-park-store.js";
 
 export const taxiParkPath = "/taxi-park";
-export const taxiParkInvitePath = "/taxi-park/invite";
 
 const taxiParkRoleSchema = z.enum(["owner", "worker"]);
 
@@ -22,10 +21,6 @@ const taxiParkErrorSchema = z.object({
 
 const createTaxiParkBodySchema = z.object({
   name: z.string(),
-});
-
-const inviteWorkerBodySchema = z.object({
-  userId: z.string(),
 });
 
 const errorResponse = {
@@ -71,26 +66,6 @@ const createParkRoute = createRoute({
   },
 });
 
-const inviteRoute = createRoute({
-  method: "post",
-  path: taxiParkInvitePath,
-  responses: {
-    201: {
-      description: "Работник добавлен",
-      content: {
-        "application/json": {
-          schema: taxiParkMembershipResponseSchema,
-        },
-      },
-    },
-    400: errorResponse,
-    401: errorResponse,
-    403: errorResponse,
-    404: errorResponse,
-    409: errorResponse,
-  },
-});
-
 function blankName(name: string): boolean {
   return name.trim().length === 0;
 }
@@ -129,32 +104,6 @@ export function createTaxiParkRoute(options: {
     }
 
     return c.json(taxiParkMembershipResponseSchema.parse({ membership: created }), 201);
-  });
-
-  route.openapi(inviteRoute, async (c) => {
-    const actor = await options.getSession(c.req.raw.headers);
-    if (!actor) {
-      return c.json({ error: "unauthorized" as const }, 401);
-    }
-
-    const json: unknown = await c.req.json().catch(() => null);
-    const parsed = inviteWorkerBodySchema.safeParse(json);
-    if (!parsed.success) {
-      return c.json({ error: "invalid" as const }, 400);
-    }
-
-    const invited = await options.store.inviteWorker(actor.id, parsed.data.userId);
-    if (invited === "forbidden") {
-      return c.json({ error: "forbidden" as const }, 403);
-    }
-    if (invited === "missing") {
-      return c.json({ error: "missing" as const }, 404);
-    }
-    if (invited === "conflict") {
-      return c.json({ error: "conflict" as const }, 409);
-    }
-
-    return c.json(taxiParkMembershipResponseSchema.parse({ membership: invited }), 201);
   });
 
   return route;

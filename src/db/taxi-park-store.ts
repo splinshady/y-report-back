@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { createDb } from "./client.js";
-import { taxiPark, taxiParkMember, user } from "./schema.js";
+import { taxiPark, taxiParkMember } from "./schema.js";
 
 type Database = ReturnType<typeof createDb>;
 
@@ -15,10 +15,6 @@ export type TaxiParkMembership = {
 export type TaxiParkStore = {
   readMembership: (userId: string) => Promise<TaxiParkMembership | null>;
   createPark: (userId: string, name: string) => Promise<TaxiParkMembership | "conflict">;
-  inviteWorker: (
-    actorUserId: string,
-    workerUserId: string,
-  ) => Promise<TaxiParkMembership | "forbidden" | "missing" | "conflict">;
 };
 
 function isTaxiParkRole(value: string): value is TaxiParkRole {
@@ -96,43 +92,6 @@ export function createDrizzleTaxiParkStore(db: Database): TaxiParkStore {
       }
 
       return { taxiParkId, name, role: "owner" };
-    },
-
-    async inviteWorker(actorUserId, workerUserId) {
-      const actor = await readMembership(db, actorUserId);
-      if (!actor || actor.role !== "owner") {
-        return "forbidden";
-      }
-
-      const known = await db
-        .select({ id: user.id })
-        .from(user)
-        .where(eq(user.id, workerUserId))
-        .limit(1);
-      if (known.length === 0) {
-        return "missing";
-      }
-
-      const existing = await readMembership(db, workerUserId);
-      if (existing) {
-        return "conflict";
-      }
-
-      try {
-        await db.insert(taxiParkMember).values({
-          id: crypto.randomUUID(),
-          taxiParkId: actor.taxiParkId,
-          userId: workerUserId,
-          role: "worker",
-        });
-      } catch (error) {
-        if (isUniqueViolation(error)) {
-          return "conflict";
-        }
-        throw error;
-      }
-
-      return { taxiParkId: actor.taxiParkId, name: actor.name, role: "worker" };
     },
   };
 }
