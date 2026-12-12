@@ -25,7 +25,7 @@ vi.mock("better-auth", () => ({
   betterAuth: (...args: unknown[]) => betterAuth(...args),
 }));
 
-const { createAuth, mountAuth } = await import("./index.js");
+const { createAuth, mapYandexProfileToUser, mountAuth, readYandexPhone } = await import("./index.js");
 
 describe("createAuth", () => {
   const previousClientId = process.env.YANDEX_CLIENT_ID;
@@ -66,6 +66,11 @@ describe("createAuth", () => {
       baseURL?: string;
       emailAndPassword?: unknown;
       socialProviders?: unknown;
+      user?: {
+        additionalFields?: {
+          phone?: { type?: string; required?: boolean };
+        };
+      };
       plugins: Array<{
         id: string;
         options: {
@@ -73,6 +78,9 @@ describe("createAuth", () => {
             providerId: string;
             clientId: string;
             clientSecret?: string;
+            overrideUserInfo?: boolean;
+            scopes?: string[];
+            mapProfileToUser?: typeof mapYandexProfileToUser;
           }>;
         };
       }>;
@@ -91,7 +99,11 @@ describe("createAuth", () => {
       providerId: "yandex",
       clientId: "env-client-id",
       clientSecret: "env-client-secret",
+      overrideUserInfo: true,
+      scopes: ["login:info", "login:email", "login:avatar", "login:default_phone"],
     });
+    expect(providers[0]?.mapProfileToUser).toBe(mapYandexProfileToUser);
+    expect(options.user?.additionalFields?.phone).toEqual({ type: "string", required: false });
 
     const app = new Hono();
     mountAuth(app, auth);
@@ -102,5 +114,33 @@ describe("createAuth", () => {
 
     const outside = await app.request("http://127.0.0.1/api/health");
     expect(outside.status).toBe(404);
+  });
+});
+
+describe("номер Яндекса", () => {
+  it("читает непустой номер и не приводит 8 к 7", () => {
+    expect(readYandexPhone({ default_phone: { number: "+7 999 123-45-67" } })).toBe("+7 999 123-45-67");
+    expect(readYandexPhone({ default_phone: { number: "  8 999 123-45-67  " } })).toBe("8 999 123-45-67");
+  });
+
+  it("без поля, null и пустая строка дают null", () => {
+    expect(readYandexPhone({})).toBeNull();
+    expect(readYandexPhone({ default_phone: null })).toBeNull();
+    expect(readYandexPhone({ default_phone: { number: null } })).toBeNull();
+    expect(readYandexPhone({ default_phone: { number: "" } })).toBeNull();
+    expect(readYandexPhone({ default_phone: { number: "   " } })).toBeNull();
+  });
+
+  it("mapProfileToUser без номера не кладёт phone", () => {
+    expect(mapYandexProfileToUser({})).toEqual({});
+    expect(mapYandexProfileToUser({ phone: "" })).toEqual({});
+    expect(mapYandexProfileToUser({ phone: "   " })).toEqual({});
+    expect("phone" in mapYandexProfileToUser({})).toBe(false);
+    expect(mapYandexProfileToUser({ phone: "+7 (999) 123-45-67" })).toEqual({
+      phone: "+7 (999) 123-45-67",
+    });
+    expect(mapYandexProfileToUser({ phone: "8 999 123-45-67" })).toEqual({
+      phone: "8 999 123-45-67",
+    });
   });
 });
