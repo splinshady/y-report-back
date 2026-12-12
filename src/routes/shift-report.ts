@@ -243,12 +243,12 @@ function assignIssue(fields: ShiftReportFieldErrors, path: PropertyKey[], raw: R
     return;
   }
 
-  if (head === "cashTips") {
-    const value = raw.cashTips;
+  if (head === "cashTips" || head === "fuel") {
+    const value = raw[head];
     if (value == null || value === "") {
       return;
     }
-    fields.cashTips = "number";
+    fields[head] = "number";
     return;
   }
 
@@ -293,9 +293,21 @@ function invalidBody(fields: ShiftReportFieldErrors, form?: "shift") {
   });
 }
 
+function withDefaultFuel(body: unknown): unknown {
+  if (typeof body !== "object" || body === null) {
+    return body;
+  }
+  const record = { ...(body as Record<string, unknown>) };
+  if (record.fuel == null || record.fuel === "") {
+    record.fuel = 0;
+  }
+  return record;
+}
+
 function shiftReportInputErrors(body: unknown): ShiftReportFieldErrors | null {
-  const raw = rawRecord(body);
-  const parsed = createShiftReportBodySchema.safeParse(body);
+  const normalized = withDefaultFuel(body);
+  const raw = rawRecord(normalized);
+  const parsed = createShiftReportBodySchema.safeParse(normalized);
   if (!parsed.success) {
     const fields: ShiftReportFieldErrors = {};
     for (const issue of parsed.error.issues) {
@@ -448,7 +460,7 @@ export function createShiftReportRoute(options: {
         : c.json({ error: "forbidden" as const }, 403);
     }
 
-    const json: unknown = await c.req.json().catch(() => null);
+    const json: unknown = withDefaultFuel(await c.req.json().catch(() => null));
     const inputErrors = shiftReportInputErrors(json);
     if (inputErrors) {
       return c.json(invalidBody(inputErrors), 400);
