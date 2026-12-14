@@ -24,6 +24,8 @@ export const user = pgTable("user", {
   emailVerified: boolean("email_verified").notNull().default(false),
   image: text("image"),
   phone: text("phone"),
+  firstName: text("first_name"),
+  lastName: text("last_name"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
@@ -119,6 +121,24 @@ export const taxiParkFormerMember = pgTable(
   },
   (table) => [
     uniqueIndex("taxi_park_former_member_park_user_idx").on(table.taxiParkId, table.userId),
+  ],
+);
+
+export const taxiParkJoinRequest = pgTable(
+  "taxi_park_join_request",
+  {
+    id: text("id").primaryKey(),
+    taxiParkId: text("taxi_park_id")
+      .notNull()
+      .references(() => taxiPark.id),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("taxi_park_join_request_user_id_idx").on(table.userId),
+    index("taxi_park_join_request_taxi_park_id_idx").on(table.taxiParkId),
   ],
 );
 

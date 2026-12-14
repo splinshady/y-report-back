@@ -15,6 +15,7 @@ type YandexProfile = {
   display_name?: string;
   real_name?: string;
   first_name?: string;
+  last_name?: string;
   default_email?: string;
   emails?: string[];
   is_avatar_empty?: boolean;
@@ -41,17 +42,27 @@ export function readYandexPhone(profile: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-export function mapYandexProfileToUser(profile: Record<string, unknown>): { phone: string } | Record<string, never> {
-  if (typeof profile.phone !== "string") {
-    return {};
+function readProfileText(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
   }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
 
-  const trimmed = profile.phone.trim();
-  if (trimmed.length === 0) {
-    return {};
-  }
-
-  return { phone: trimmed };
+export function mapYandexProfileToUser(profile: Record<string, unknown>): {
+  phone?: string;
+  firstName?: string;
+  lastName?: string;
+} {
+  const phone = readProfileText(profile.phone);
+  const firstName = readProfileText(profile.firstName);
+  const lastName = readProfileText(profile.lastName);
+  return {
+    ...(phone ? { phone } : {}),
+    ...(firstName ? { firstName } : {}),
+    ...(lastName ? { lastName } : {}),
+  };
 }
 
 async function getYandexUserInfo(tokens: { accessToken?: string }) {
@@ -74,6 +85,8 @@ async function getYandexUserInfo(tokens: { accessToken?: string }) {
   }
 
   const phone = readYandexPhone(profile);
+  const firstName = readProfileText(profile.first_name);
+  const lastName = readProfileText(profile.last_name);
   return {
     id: profile.id,
     name: profile.display_name ?? profile.real_name ?? profile.first_name ?? profile.login,
@@ -84,6 +97,8 @@ async function getYandexUserInfo(tokens: { accessToken?: string }) {
         ? `https://avatars.yandex.net/get-yapic/${profile.default_avatar_id}/islands-200`
         : undefined,
     ...(phone ? { phone } : {}),
+    ...(firstName ? { firstName } : {}),
+    ...(lastName ? { lastName } : {}),
   };
 }
 
@@ -135,6 +150,14 @@ export function createAuth(secret: string) {
     user: {
       additionalFields: {
         phone: {
+          type: "string",
+          required: false,
+        },
+        firstName: {
+          type: "string",
+          required: false,
+        },
+        lastName: {
           type: "string",
           required: false,
         },

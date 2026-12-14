@@ -4,21 +4,35 @@ import { classifyDriverQuery, type TeamStore } from "../db/team-store.js";
 export const teamDriversPath = "/team/drivers";
 export const teamDriverExcludePath = "/team/drivers/{userId}/exclude";
 export const teamDriverReturnPath = "/team/drivers/{userId}/return";
+export const teamJoinRequestPath = "/team/join-request";
+export const teamJoinRequestConfirmPath = "/team/join-request/confirm";
 
 export const driverSchema = z.object({
   userId: z.string(),
   name: z.string(),
+  firstName: z.string(),
+  lastName: z.string().nullable(),
   phone: z.string().nullable(),
   email: z.string(),
+  image: z.string().nullable(),
 });
 
 export const driversResponseSchema = z.object({
   current: z.array(driverSchema),
   former: z.array(driverSchema),
+  requested: z.array(driverSchema),
+});
+
+export const joinRequestResponseSchema = z.object({
+  request: z
+    .object({
+      taxiParkName: z.string(),
+    })
+    .nullable(),
 });
 
 const teamErrorSchema = z.object({
-  error: z.enum(["unauthorized", "forbidden", "invalid", "conflict", "missing"]),
+  error: z.enum(["unauthorized", "forbidden", "invalid", "conflict", "pending", "missing"]),
 });
 
 const addDriverBodySchema = z.object({
@@ -65,7 +79,7 @@ const addRoute = createRoute({
   path: teamDriversPath,
   responses: {
     201: {
-      description: "Работник добавлен",
+      description: "Запрос на вход отправлен",
       content: {
         "application/json": {
           schema: driverSchema,
@@ -88,6 +102,33 @@ const excludeRoute = createRoute({
     401: errorResponse,
     403: errorResponse,
     404: errorResponse,
+  },
+});
+
+const joinRequestRoute = createRoute({
+  method: "get",
+  path: teamJoinRequestPath,
+  responses: {
+    200: {
+      description: "Запрос на вход в таксопарк",
+      content: {
+        "application/json": {
+          schema: joinRequestResponseSchema,
+        },
+      },
+    },
+    401: errorResponse,
+  },
+});
+
+const confirmJoinRequestRoute = createRoute({
+  method: "post",
+  path: teamJoinRequestConfirmPath,
+  responses: {
+    200: driverResponse,
+    401: errorResponse,
+    404: errorResponse,
+    409: errorResponse,
   },
 });
 
@@ -148,6 +189,9 @@ export function createTeamRoute(options: {
     if (added === "conflict") {
       return c.json({ error: "conflict" as const }, 409);
     }
+    if (added === "pending") {
+      return c.json({ error: "pending" as const }, 409);
+    }
 
     return c.json(driverSchema.parse(added), 201);
   });
@@ -185,8 +229,38 @@ export function createTeamRoute(options: {
     if (returned === "conflict") {
       return c.json({ error: "conflict" as const }, 409);
     }
+    if (returned === "pending") {
+      return c.json({ error: "pending" as const }, 409);
+    }
 
     return c.json(driverSchema.parse(returned), 200);
+  });
+
+  route.openapi(joinRequestRoute, async (c) => {
+    const actor = await options.getSession(c.req.raw.headers);
+    if (!actor) {
+      return c.json({ error: "unauthorized" as const }, 401);
+    }
+
+    const request = await options.store.readJoinRequest(actor.id);
+    return c.json(joinRequestResponseSchema.parse({ request }), 200);
+  });
+
+  route.openapi(confirmJoinRequestRoute, async (c) => {
+    const actor = await options.getSession(c.req.raw.headers);
+    if (!actor) {
+      return c.json({ error: "unauthorized" as const }, 401);
+    }
+
+    const confirmed = await options.store.confirmJoinRequest(actor.id);
+    if (confirmed === "missing") {
+      return c.json({ error: "missing" as const }, 404);
+    }
+    if (confirmed === "conflict") {
+      return c.json({ error: "conflict" as const }, 409);
+    }
+
+    return c.json(driverSchema.parse(confirmed), 200);
   });
 
   return route;

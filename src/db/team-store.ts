@@ -1,19 +1,27 @@
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { createDb } from "./client.js";
-import { taxiParkFormerMember, taxiParkMember, user } from "./schema.js";
+import { taxiPark, taxiParkFormerMember, taxiParkJoinRequest, taxiParkMember, user } from "./schema.js";
 
 type Database = ReturnType<typeof createDb>;
 
 export type Driver = {
   userId: string;
   name: string;
+  firstName: string;
+  lastName: string | null;
   phone: string | null;
   email: string;
+  image: string | null;
 };
 
 export type DriverLists = {
   current: Driver[];
   former: Driver[];
+  requested: Driver[];
+};
+
+export type JoinRequest = {
+  taxiParkName: string;
 };
 
 export type TeamStore = {
@@ -21,12 +29,14 @@ export type TeamStore = {
   addDriver: (
     actorUserId: string,
     query: string,
-  ) => Promise<Driver | "forbidden" | "invalid" | "missing" | "conflict">;
+  ) => Promise<Driver | "forbidden" | "invalid" | "missing" | "conflict" | "pending">;
   excludeDriver: (actorUserId: string, userId: string) => Promise<Driver | "forbidden" | "missing">;
   returnDriver: (
     actorUserId: string,
     userId: string,
-  ) => Promise<Driver | "forbidden" | "missing" | "conflict">;
+  ) => Promise<Driver | "forbidden" | "missing" | "conflict" | "pending">;
+  readJoinRequest: (userId: string) => Promise<JoinRequest | null>;
+  confirmJoinRequest: (userId: string) => Promise<Driver | "missing" | "conflict">;
 };
 
 export type DriverQuery =
@@ -83,12 +93,24 @@ function isUniqueViolation(error: unknown): boolean {
   return false;
 }
 
-function toDriver(row: { id: string; name: string; phone: string | null; email: string }): Driver {
+function toDriver(row: {
+  id: string;
+  name: string;
+  firstName: string | null;
+  lastName: string | null;
+  phone: string | null;
+  email: string;
+  image: string | null;
+}): Driver {
+  const firstName = row.firstName?.trim() ?? "";
   return {
     userId: row.id,
     name: row.name,
+    firstName: firstName.length > 0 ? firstName : row.name,
+    lastName: row.lastName,
     phone: row.phone,
     email: row.email,
+    image: row.image,
   };
 }
 
@@ -105,8 +127,11 @@ function sortDrivers(drivers: Driver[]): Driver[] {
 const driverColumns = {
   id: user.id,
   name: user.name,
+  firstName: user.firstName,
+  lastName: user.lastName,
   phone: user.phone,
   email: user.email,
+  image: user.image,
 };
 
 async function readActor(db: Database, userId: string): Promise<Actor | null> {
@@ -154,31 +179,93 @@ async function findDrivers(db: Database, query: string): Promise<Driver[] | "inv
   return rows.filter((row) => row.phone != null && phonesMatch(row.phone, query)).map(toDriver);
 }
 
-async function attachWorker(db: Database, taxiParkId: string, driver: Driver): Promise<Driver | "conflict"> {
+async function placeRequest(
+  db: Database,
+  taxiParkId: string,
+  driver: Driver,
+): Promise<Driver | "conflict" | "pending"> {
   try {
-    const attached = await db.transaction(async (tx) => {
+    const placed = await db.transaction(async (tx) => {
       const existing = await tx
         .select({ id: taxiParkMember.id })
         .from(taxiParkMember)
         .where(eq(taxiParkMember.userId, driver.userId))
         .limit(1);
       if (existing[0]) {
-        return false;
+        return "conflict" as const;
+      }
+
+      const pending = await tx
+        .select({ id: taxiParkJoinRequest.id })
+        .from(taxiParkJoinRequest)
+        .where(eq(taxiParkJoinRequest.userId, driver.userId))
+        .limit(1);
+      if (pending[0]) {
+        return "pending" as const;
+      }
+
+      await tx.insert(taxiParkJoinRequest).values({
+        id: crypto.randomUUID(),
+        taxiParkId,
+        userId: driver.userId,
+      });
+      return "ok" as const;
+    });
+
+    return placed === "ok" ? driver : placed;
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      return "pending";
+    }
+    throw error;
+  }
+}
+
+async function confirmJoin(db: Database, userId: string): Promise<Driver | "missing" | "conflict"> {
+  const driver = await readDriver(db, userId);
+  if (!driver) {
+    return "missing";
+  }
+
+  try {
+    const confirmed = await db.transaction(async (tx) => {
+      const requests = await tx
+        .select({
+          id: taxiParkJoinRequest.id,
+          taxiParkId: taxiParkJoinRequest.taxiParkId,
+        })
+        .from(taxiParkJoinRequest)
+        .where(eq(taxiParkJoinRequest.userId, userId))
+        .limit(1);
+      const request = requests[0];
+      if (!request) {
+        return "missing" as const;
+      }
+
+      const members = await tx
+        .select({ id: taxiParkMember.id })
+        .from(taxiParkMember)
+        .where(eq(taxiParkMember.userId, userId))
+        .limit(1);
+      if (members[0]) {
+        await tx.delete(taxiParkJoinRequest).where(eq(taxiParkJoinRequest.id, request.id));
+        return "conflict" as const;
       }
 
       await tx.insert(taxiParkMember).values({
         id: crypto.randomUUID(),
-        taxiParkId,
-        userId: driver.userId,
+        taxiParkId: request.taxiParkId,
+        userId,
         role: "worker",
       });
+      await tx.delete(taxiParkJoinRequest).where(eq(taxiParkJoinRequest.id, request.id));
       await tx
         .delete(taxiParkFormerMember)
-        .where(and(eq(taxiParkFormerMember.taxiParkId, taxiParkId), eq(taxiParkFormerMember.userId, driver.userId)));
-      return true;
+        .where(and(eq(taxiParkFormerMember.taxiParkId, request.taxiParkId), eq(taxiParkFormerMember.userId, userId)));
+      return "ok" as const;
     });
 
-    return attached ? driver : "conflict";
+    return confirmed === "ok" ? driver : confirmed;
   } catch (error) {
     if (isUniqueViolation(error)) {
       return "conflict";
@@ -199,7 +286,7 @@ export function createDrizzleTeamStore(db: Database): TeamStore {
         .select(driverColumns)
         .from(taxiParkMember)
         .innerJoin(user, eq(user.id, taxiParkMember.userId))
-        .where(and(eq(taxiParkMember.taxiParkId, actor.taxiParkId), eq(taxiParkMember.role, "worker")));
+        .where(eq(taxiParkMember.taxiParkId, actor.taxiParkId));
 
       const formerRows = await db
         .select(driverColumns)
@@ -207,9 +294,16 @@ export function createDrizzleTeamStore(db: Database): TeamStore {
         .innerJoin(user, eq(user.id, taxiParkFormerMember.userId))
         .where(eq(taxiParkFormerMember.taxiParkId, actor.taxiParkId));
 
+      const requestedRows = await db
+        .select(driverColumns)
+        .from(taxiParkJoinRequest)
+        .innerJoin(user, eq(user.id, taxiParkJoinRequest.userId))
+        .where(eq(taxiParkJoinRequest.taxiParkId, actor.taxiParkId));
+
       return {
         current: sortDrivers(currentRows.map(toDriver)),
         former: sortDrivers(formerRows.map(toDriver)),
+        requested: sortDrivers(requestedRows.map(toDriver)),
       };
     },
 
@@ -232,7 +326,7 @@ export function createDrizzleTeamStore(db: Database): TeamStore {
         return "missing";
       }
 
-      return attachWorker(db, actor.taxiParkId, driver);
+      return placeRequest(db, actor.taxiParkId, driver);
     },
 
     async excludeDriver(actorUserId, userId) {
@@ -304,7 +398,31 @@ export function createDrizzleTeamStore(db: Database): TeamStore {
         return "missing";
       }
 
-      return attachWorker(db, actor.taxiParkId, driver);
+      const former = await db
+        .select({ id: taxiParkFormerMember.id })
+        .from(taxiParkFormerMember)
+        .where(and(eq(taxiParkFormerMember.taxiParkId, actor.taxiParkId), eq(taxiParkFormerMember.userId, userId)))
+        .limit(1);
+      if (!former[0]) {
+        return "missing";
+      }
+
+      return placeRequest(db, actor.taxiParkId, driver);
+    },
+
+    async readJoinRequest(userId) {
+      const rows = await db
+        .select({ taxiParkName: taxiPark.name })
+        .from(taxiParkJoinRequest)
+        .innerJoin(taxiPark, eq(taxiPark.id, taxiParkJoinRequest.taxiParkId))
+        .where(eq(taxiParkJoinRequest.userId, userId))
+        .limit(1);
+      const row = rows[0];
+      return row ? { taxiParkName: row.taxiParkName } : null;
+    },
+
+    async confirmJoinRequest(userId) {
+      return confirmJoin(db, userId);
     },
   };
 }

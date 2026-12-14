@@ -14,6 +14,7 @@ import {
   teamDriverExcludePath,
   teamDriverReturnPath,
   teamDriversPath,
+  teamJoinRequestConfirmPath,
 } from "./team.js";
 
 type Membership = {
@@ -27,15 +28,35 @@ type FormerRow = {
   userId: string;
 };
 
+type RequestRow = {
+  taxiParkId: string;
+  userId: string;
+};
+
 function createMemoryStore(options: {
   people: Driver[];
   members?: Membership[];
   former?: FormerRow[];
+  requests?: RequestRow[];
+  parkNames?: Record<string, string>;
 }) {
   const people = options.people.map((person) => ({ ...person }));
   const members = (options.members ?? []).map((member) => ({ ...member }));
   const former = (options.former ?? []).map((row) => ({ ...row }));
-  const calls = { list: 0, add: 0, exclude: 0, return: 0 };
+  const requests = (options.requests ?? []).map((row) => ({ ...row }));
+  const parkNames = options.parkNames ?? { "park-north": "Север", "park-south": "Юг" };
+  const calls = { list: 0, add: 0, exclude: 0, return: 0, confirm: 0 };
+
+  function place(taxiParkId: string, person: Driver): Driver | "conflict" | "pending" {
+    if (members.some((member) => member.userId === person.userId)) {
+      return "conflict";
+    }
+    if (requests.some((row) => row.userId === person.userId)) {
+      return "pending";
+    }
+    requests.push({ taxiParkId, userId: person.userId });
+    return { ...person };
+  }
 
   function actor(userId: string) {
     const membership = members.find((member) => member.userId === userId);
@@ -59,15 +80,19 @@ function createMemoryStore(options: {
       }
 
       const current = members
-        .filter((member) => member.taxiParkId === owner.taxiParkId && member.role === "worker")
+        .filter((member) => member.taxiParkId === owner.taxiParkId)
         .map((member) => driverOf(member.userId))
         .filter((driver): driver is Driver => driver != null);
       const formerDrivers = former
         .filter((row) => row.taxiParkId === owner.taxiParkId)
         .map((row) => driverOf(row.userId))
         .filter((driver): driver is Driver => driver != null);
+      const requested = requests
+        .filter((row) => row.taxiParkId === owner.taxiParkId)
+        .map((row) => driverOf(row.userId))
+        .filter((driver): driver is Driver => driver != null);
 
-      return { current, former: formerDrivers };
+      return { current, former: formerDrivers, requested };
     },
 
     async addDriver(actorUserId, query) {
@@ -96,18 +121,7 @@ function createMemoryStore(options: {
       if (!person) {
         return "missing";
       }
-      if (members.some((member) => member.userId === person.userId)) {
-        return "conflict";
-      }
-
-      members.push({ userId: person.userId, taxiParkId: owner.taxiParkId, role: "worker" });
-      const formerIndex = former.findIndex(
-        (row) => row.taxiParkId === owner.taxiParkId && row.userId === person.userId,
-      );
-      if (formerIndex >= 0) {
-        former.splice(formerIndex, 1);
-      }
-      return { ...person };
+      return place(owner.taxiParkId, person);
     },
 
     async excludeDriver(actorUserId, userId) {
@@ -149,12 +163,39 @@ function createMemoryStore(options: {
       if (!driver) {
         return "missing";
       }
+      if (!former.some((row) => row.taxiParkId === owner.taxiParkId && row.userId === userId)) {
+        return "missing";
+      }
+
+      return place(owner.taxiParkId, driver);
+    },
+
+    async readJoinRequest(userId) {
+      const request = requests.find((row) => row.userId === userId);
+      if (!request) {
+        return null;
+      }
+      return { taxiParkName: parkNames[request.taxiParkId] ?? request.taxiParkId };
+    },
+
+    async confirmJoinRequest(userId) {
+      calls.confirm += 1;
+      const driver = driverOf(userId);
+      const index = requests.findIndex((row) => row.userId === userId);
+      const request = index >= 0 ? requests[index] : undefined;
+      if (!driver || !request) {
+        return "missing";
+      }
       if (members.some((member) => member.userId === userId)) {
+        requests.splice(index, 1);
         return "conflict";
       }
 
-      members.push({ userId, taxiParkId: owner.taxiParkId, role: "worker" });
-      const formerIndex = former.findIndex((row) => row.taxiParkId === owner.taxiParkId && row.userId === userId);
+      members.push({ userId, taxiParkId: request.taxiParkId, role: "worker" });
+      requests.splice(index, 1);
+      const formerIndex = former.findIndex(
+        (row) => row.taxiParkId === request.taxiParkId && row.userId === userId,
+      );
       if (formerIndex >= 0) {
         former.splice(formerIndex, 1);
       }
@@ -162,7 +203,7 @@ function createMemoryStore(options: {
     },
   };
 
-  return { store, members, former, calls, people };
+  return { store, members, former, requests, calls, people };
 }
 
 function createApp(store: TeamStore) {
@@ -194,48 +235,57 @@ function asUser(userId: string | null, json = false): HeadersInit {
   return headers;
 }
 
-const owner: Driver = {
+function person(driver: Pick<Driver, "userId" | "name" | "phone" | "email">): Driver {
+  return {
+    ...driver,
+    firstName: driver.name,
+    lastName: null,
+    image: null,
+  };
+}
+
+const owner = person({
   userId: "user-owner",
   name: "Ольга",
   phone: "+7 900 000-00-01",
   email: "olga@example.com",
-};
-const worker: Driver = {
+});
+const worker = person({
   userId: "user-worker",
   name: "Мария",
   phone: "+7 (999) 123-45-67",
   email: "Maria@Example.com",
-};
-const noPhone: Driver = {
+});
+const noPhone = person({
   userId: "user-nophone",
   name: "Илья",
   phone: null,
   email: "ilya@example.com",
-};
-const twin: Driver = {
+});
+const twin = person({
   userId: "user-twin",
   name: "Пётр",
   phone: "7 999 123 45 67",
   email: "petr@example.com",
-};
-const otherOwner: Driver = {
+});
+const otherOwner = person({
   userId: "user-other",
   name: "Сергей",
   phone: "79990000002",
   email: "sergey@example.com",
-};
-const otherWorker: Driver = {
+});
+const otherWorker = person({
   userId: "user-south",
   name: "Анна",
   phone: "79001112233",
   email: "anna@example.com",
-};
-const guest: Driver = {
+});
+const guest = person({
   userId: "user-guest",
   name: "Кирилл",
   phone: "+7 (900) 555-66-77",
   email: "guest@example.com",
-};
+});
 
 function park() {
   return createMemoryStore({
@@ -275,11 +325,11 @@ describe("team drivers", () => {
     expect(excluded.status).toBe(401);
     expect(returned.status).toBe(401);
     expect(await added.json()).toEqual({ error: "unauthorized" });
-    expect(memory.calls).toEqual({ list: 0, add: 0, exclude: 0, return: 0 });
+    expect(memory.calls).toEqual({ list: 0, add: 0, exclude: 0, return: 0, confirm: 0 });
     expect(memory.members).toEqual(before);
   });
 
-  it("владелец видит работников и бывших, себя нет, пустой номер остаётся null", async () => {
+  it("владелец видит себя, работников и бывших, пустой номер остаётся null", async () => {
     const memory = park();
     const app = createApp(memory.store);
 
@@ -287,8 +337,14 @@ describe("team drivers", () => {
     expect(listed.status).toBe(200);
     const body = driversResponseSchema.parse(await listed.json());
 
-    expect(body.current.map((driver) => driver.userId).sort()).toEqual([noPhone.userId, worker.userId].sort());
-    expect(body.current.some((driver) => driver.userId === owner.userId)).toBe(false);
+    expect(body.current.map((driver) => driver.userId).sort()).toEqual(
+      [owner.userId, noPhone.userId, worker.userId].sort(),
+    );
+    expect(body.current.find((driver) => driver.userId === owner.userId)).toMatchObject({
+      name: owner.name,
+      email: owner.email,
+      phone: owner.phone,
+    });
     expect(body.former.map((driver) => driver.userId)).toEqual([otherWorker.userId]);
     expect(body.current.find((driver) => driver.userId === noPhone.userId)).toMatchObject({
       phone: null,
@@ -382,7 +438,8 @@ describe("team drivers", () => {
       email: worker.email,
       phone: worker.phone,
     });
-    expect(fresh.members).toContainEqual({ userId: worker.userId, taxiParkId: "park-north", role: "worker" });
+    expect(fresh.members).toEqual([{ userId: owner.userId, taxiParkId: "park-north", role: "owner" }]);
+    expect(fresh.requests).toEqual([{ userId: worker.userId, taxiParkId: "park-north" }]);
     expect(fresh.people).toHaveLength(2);
   });
 
@@ -456,7 +513,7 @@ describe("team drivers", () => {
     const listed = driversResponseSchema.parse(
       await (await app.request(`/api${teamDriversPath}`, { headers: asUser(owner.userId) })).json(),
     );
-    expect(listed.current.map((driver) => driver.userId)).toEqual([noPhone.userId]);
+    expect(listed.current.map((driver) => driver.userId).sort()).toEqual([owner.userId, noPhone.userId].sort());
     expect(listed.former.map((driver) => driver.userId).sort()).toEqual([otherWorker.userId, worker.userId].sort());
 
     const returned = await app.request(`/api${teamDriverReturnPath.replace("{userId}", worker.userId)}`, {
@@ -464,7 +521,17 @@ describe("team drivers", () => {
       headers: asUser(owner.userId),
     });
     expect(returned.status).toBe(200);
+    expect(memory.members.some((member) => member.userId === worker.userId)).toBe(false);
+    expect(memory.requests).toContainEqual({ taxiParkId: "park-north", userId: worker.userId });
+    expect(memory.former).toContainEqual({ taxiParkId: "park-north", userId: worker.userId });
+
+    const confirmed = await app.request(`/api${teamJoinRequestConfirmPath}`, {
+      method: "POST",
+      headers: asUser(worker.userId),
+    });
+    expect(confirmed.status).toBe(200);
     expect(memory.members).toContainEqual({ userId: worker.userId, taxiParkId: "park-north", role: "worker" });
+    expect(memory.requests).toEqual([]);
     expect(memory.former.some((row) => row.userId === worker.userId)).toBe(false);
     expect(memory.former).toContainEqual({ taxiParkId: "park-north", userId: otherWorker.userId });
   });
@@ -487,6 +554,18 @@ describe("team drivers", () => {
     });
 
     expect(added.status).toBe(201);
+    expect(memory.requests).toEqual([{ taxiParkId: "park-north", userId: worker.userId }]);
+    expect(memory.members).toEqual([{ userId: owner.userId, taxiParkId: "park-north", role: "owner" }]);
+    expect(memory.former).toEqual([
+      { taxiParkId: "park-north", userId: worker.userId },
+      { taxiParkId: "park-south", userId: worker.userId },
+    ]);
+
+    const confirmed = await app.request(`/api${teamJoinRequestConfirmPath}`, {
+      method: "POST",
+      headers: asUser(worker.userId),
+    });
+    expect(confirmed.status).toBe(200);
     expect(memory.members).toContainEqual({ userId: worker.userId, taxiParkId: "park-north", role: "worker" });
     expect(memory.former).toEqual([{ taxiParkId: "park-south", userId: worker.userId }]);
   });
@@ -528,9 +607,11 @@ describe("team drivers", () => {
     const listed = driversResponseSchema.parse(
       await (await app.request(`/api${teamDriversPath}`, { headers: asUser(otherOwner.userId) })).json(),
     );
-    expect(listed.current.map((driver) => driver.userId)).toEqual([otherWorker.userId]);
+    expect(listed.current.map((driver) => driver.userId).sort()).toEqual(
+      [otherOwner.userId, otherWorker.userId].sort(),
+    );
     expect(listed.former).toEqual([]);
-    expect(listed.current.some((driver) => driver.userId === worker.userId || driver.userId === otherOwner.userId)).toBe(
+    expect(listed.current.some((driver) => driver.userId === worker.userId || driver.userId === owner.userId)).toBe(
       false,
     );
 

@@ -104,6 +104,8 @@ describe("createAuth", () => {
     });
     expect(providers[0]?.mapProfileToUser).toBe(mapYandexProfileToUser);
     expect(options.user?.additionalFields?.phone).toEqual({ type: "string", required: false });
+    expect(options.user?.additionalFields?.firstName).toEqual({ type: "string", required: false });
+    expect(options.user?.additionalFields?.lastName).toEqual({ type: "string", required: false });
 
     const app = new Hono();
     mountAuth(app, auth);
@@ -141,6 +143,12 @@ describe("номер Яндекса", () => {
     });
     expect(mapYandexProfileToUser({ phone: "8 999 123-45-67" })).toEqual({
       phone: "8 999 123-45-67",
+    });
+    expect(mapYandexProfileToUser({ firstName: "Мария", lastName: " " })).toEqual({ firstName: "Мария" });
+    expect(mapYandexProfileToUser({ firstName: "Мария", lastName: "Соколова", phone: "+7" })).toEqual({
+      firstName: "Мария",
+      lastName: "Соколова",
+      phone: "+7",
     });
   });
 });
