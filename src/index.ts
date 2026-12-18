@@ -6,10 +6,12 @@ import { createDb } from "./db/client.js";
 import { createDrizzleScheduleStore } from "./db/schedule-store.js";
 import { createDrizzleShiftReportStore, hasApprovedShift } from "./db/shift-report-store.js";
 import { createDrizzleTaxiParkStore } from "./db/taxi-park-store.js";
+import { createDrizzleTeamStore } from "./db/team-store.js";
 import { createCarsRoute } from "./routes/cars.js";
 import { createScheduleRoute } from "./routes/schedule.js";
 import { createShiftReportRoute } from "./routes/shift-report.js";
 import { createTaxiParkRoute } from "./routes/taxi-park.js";
+import { createTeamRoute } from "./routes/team.js";
 
 const port = 3000;
 const secret = process.env.BETTER_AUTH_SECRET;
@@ -83,10 +85,23 @@ const taxiPark = createTaxiParkRoute({
   },
 });
 
+const team = createTeamRoute({
+  store: createDrizzleTeamStore(db),
+  getSession: async (headers) => {
+    const actor = await getSession(headers);
+    if (!actor) {
+      return null;
+    }
+
+    return { id: actor.id };
+  },
+});
+
 app.route("/api", schedule);
 app.route("/api", cars);
 app.route("/api", shiftReports);
 app.route("/api", taxiPark);
+app.route("/api", team);
 
 serve(
   {

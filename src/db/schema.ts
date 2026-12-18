@@ -23,6 +23,9 @@ export const user = pgTable("user", {
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").notNull().default(false),
   image: text("image"),
+  phone: text("phone"),
+  firstName: text("first_name"),
+  lastName: text("last_name"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
@@ -101,6 +104,41 @@ export const taxiParkMember = pgTable(
   (table) => [
     uniqueIndex("taxi_park_member_user_id_idx").on(table.userId),
     check("taxi_park_member_role_check", sql`${table.role} in ('owner', 'worker')`),
+  ],
+);
+
+export const taxiParkFormerMember = pgTable(
+  "taxi_park_former_member",
+  {
+    id: text("id").primaryKey(),
+    taxiParkId: text("taxi_park_id")
+      .notNull()
+      .references(() => taxiPark.id),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    excludedAt: timestamp("excluded_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("taxi_park_former_member_park_user_idx").on(table.taxiParkId, table.userId),
+  ],
+);
+
+export const taxiParkJoinRequest = pgTable(
+  "taxi_park_join_request",
+  {
+    id: text("id").primaryKey(),
+    taxiParkId: text("taxi_park_id")
+      .notNull()
+      .references(() => taxiPark.id),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("taxi_park_join_request_user_id_idx").on(table.userId),
+    index("taxi_park_join_request_taxi_park_id_idx").on(table.taxiParkId),
   ],
 );
 
@@ -234,6 +272,7 @@ export const userRelations = relations(user, ({ one, many }) => ({
     fields: [user.id],
     references: [taxiParkMember.userId],
   }),
+  formerMemberships: many(taxiParkFormerMember),
   createdScheduleRequests: many(scheduleRequest, { relationName: "scheduleRequestCreator" }),
   approvedScheduleRequests: many(scheduleRequest, { relationName: "scheduleRequestApprover" }),
   shiftReports: many(shiftReport),
@@ -241,6 +280,7 @@ export const userRelations = relations(user, ({ one, many }) => ({
 
 export const taxiParkRelations = relations(taxiPark, ({ many }) => ({
   members: many(taxiParkMember),
+  formerMembers: many(taxiParkFormerMember),
   cars: many(car),
   scheduleRequests: many(scheduleRequest),
   shiftReports: many(shiftReport),
@@ -262,6 +302,17 @@ export const taxiParkMemberRelations = relations(taxiParkMember, ({ one }) => ({
   }),
   user: one(user, {
     fields: [taxiParkMember.userId],
+    references: [user.id],
+  }),
+}));
+
+export const taxiParkFormerMemberRelations = relations(taxiParkFormerMember, ({ one }) => ({
+  taxiPark: one(taxiPark, {
+    fields: [taxiParkFormerMember.taxiParkId],
+    references: [taxiPark.id],
+  }),
+  user: one(user, {
+    fields: [taxiParkFormerMember.userId],
     references: [user.id],
   }),
 }));
