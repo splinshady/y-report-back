@@ -132,12 +132,17 @@ function readYandexCredentials() {
   return { clientId, clientSecret };
 }
 
+export function readAuthBaseURL() {
+  const baseURL = process.env.BETTER_AUTH_URL?.trim();
+  return baseURL && baseURL.length > 0 ? baseURL : "http://127.0.0.1:5173";
+}
+
 export function createAuth(secret: string) {
   const { clientId, clientSecret } = readYandexCredentials();
 
   return betterAuth({
     secret,
-    baseURL: "http://127.0.0.1:5173",
+    baseURL: readAuthBaseURL(),
     basePath: "/api/auth",
     database: drizzleAdapter(createDb(), {
       provider: "pg",
