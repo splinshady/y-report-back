@@ -30,6 +30,7 @@ const { createAuth, mapYandexProfileToUser, mountAuth, readYandexPhone } = await
 describe("createAuth", () => {
   const previousClientId = process.env.YANDEX_CLIENT_ID;
   const previousClientSecret = process.env.YANDEX_CLIENT_SECRET;
+  const previousAuthUrl = process.env.BETTER_AUTH_URL;
 
   afterEach(() => {
     if (previousClientId === undefined) {
@@ -44,12 +45,19 @@ describe("createAuth", () => {
       process.env.YANDEX_CLIENT_SECRET = previousClientSecret;
     }
 
+    if (previousAuthUrl === undefined) {
+      delete process.env.BETTER_AUTH_URL;
+    } else {
+      process.env.BETTER_AUTH_URL = previousAuthUrl;
+    }
+
     betterAuth.mockReset();
   });
 
   it("передаёт только yandex из окружения и отдаёт обработчик на /api/auth", async () => {
     process.env.YANDEX_CLIENT_ID = "env-client-id";
     process.env.YANDEX_CLIENT_SECRET = "env-client-secret";
+    delete process.env.BETTER_AUTH_URL;
 
     const handler = vi.fn(async (request: Request) => {
       expect(new URL(request.url).pathname.startsWith("/api/auth")).toBe(true);
@@ -116,6 +124,18 @@ describe("createAuth", () => {
 
     const outside = await app.request("http://127.0.0.1/api/health");
     expect(outside.status).toBe(404);
+  });
+
+  it("берёт origin из BETTER_AUTH_URL", () => {
+    process.env.YANDEX_CLIENT_ID = "env-client-id";
+    process.env.YANDEX_CLIENT_SECRET = "env-client-secret";
+    process.env.BETTER_AUTH_URL = "https://y-report.example.duckdns.org";
+    betterAuth.mockReturnValue({ handler: vi.fn() });
+
+    createAuth("test-secret");
+
+    const options = betterAuth.mock.calls[0]?.[0] as { baseURL?: string };
+    expect(options.baseURL).toBe("https://y-report.example.duckdns.org");
   });
 });
 
