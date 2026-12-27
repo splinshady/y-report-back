@@ -202,10 +202,10 @@ export function createDrizzleShiftReportStore(db: Database): ShiftReportStore {
   return {
     async create(taxiParkId, draft: ShiftReportDraft) {
       const id = crypto.randomUUID();
-      const [first, second, third, fourth] = draft.photos;
-      if (!first || !second || !third || !fourth) {
-        throw new Error("Shift report photo count is invalid");
-      }
+      const first = optionalPhoto(draft.photos, 0);
+      const second = optionalPhoto(draft.photos, 1);
+      const third = optionalPhoto(draft.photos, 2);
+      const fourth = optionalPhoto(draft.photos, 3);
       const fifth = optionalPhoto(draft.photos, 4);
       const sixth = optionalPhoto(draft.photos, 5);
       const seventh = optionalPhoto(draft.photos, 6);

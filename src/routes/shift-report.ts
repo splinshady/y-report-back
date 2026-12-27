@@ -61,8 +61,6 @@ const shiftReportNumberKeys = [
   "shiftTotal",
 ] as const;
 
-const shiftReportPhotoMin = 4;
-
 const shiftReportPhotoMax = 10;
 
 const shiftReportPhotoKeys = [
@@ -130,7 +128,7 @@ const createShiftReportBodySchema = z.object({
   fuel: z.number(),
   cashTips: z.number().nullable(),
   shiftTotal: z.number(),
-  photos: z.array(photoFileSchema).min(shiftReportPhotoMin).max(shiftReportPhotoMax),
+  photos: z.array(photoFileSchema).max(shiftReportPhotoMax),
 });
 
 const errorResponse = {
@@ -269,19 +267,12 @@ function assignIssue(fields: ShiftReportFieldErrors, path: PropertyKey[], raw: R
     if (!key) {
       return;
     }
-    fields[key] = index < shiftReportPhotoMin && photos[index] == null ? "required" : "image";
+    fields[key] = "image";
     return;
   }
 
   if (photos.length > shiftReportPhotoMax) {
     return;
-  }
-
-  for (let slot = 0; slot < shiftReportPhotoMin; slot += 1) {
-    const key = photoField(slot);
-    if (key && photos[slot] == null) {
-      fields[key] = "required";
-    }
   }
 }
 

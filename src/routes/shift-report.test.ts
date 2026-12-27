@@ -110,7 +110,7 @@ function reportBody(
   if (overrides.shift) {
     body.shift = overrides.shift;
   }
-  if (overrides.photos) {
+  if ("photos" in overrides) {
     body.photos = overrides.photos;
   }
 
@@ -417,28 +417,35 @@ describe("shift report", () => {
     expect(await read.json()).toMatchObject({ ...zeroNumbers(), cashTips: null });
   });
 
-  it("без любого из четырёх фото отчёт не создаётся", async () => {
+  it("пустой массив фото создаёт отчёт, не-изображение и 11 фото отклоняются", async () => {
     const memory = createMemoryStore();
-    const app = createApp(memory.store, [approved(carId, todayKey, "day")]);
-    const short = reportBody({ photos: [photoFile(), photoFile(), photoFile()] });
+    const app = createApp(memory.store, [
+      approved(carId, todayKey, "day"),
+      approved(carId, yesterdayKey, "day"),
+    ]);
+    const empty = reportBody({ photos: [] });
     const broken = reportBody({
       photos: [photoFile(), photoFile(), photoFile(), { contentType: "image/png", data: "aaaa" }],
     });
 
-    const missing = await app.request(
+    const createdEmpty = await app.request(
       apiPath(shiftReportsPath),
-      jsonRequest(owner, { taxiParkId: parkId, role: "owner" }, short),
+      jsonRequest(owner, { taxiParkId: parkId, role: "owner" }, empty),
     );
+    expect(createdEmpty.status).toBe(201);
+    expect(memory.reports[0]?.photos).toHaveLength(0);
+    const missingPhoto = await app.request(apiPath(shiftReportPhotoPath, { id: memory.reports[0]?.id ?? "", slot: "1" }), {
+      headers: asUser(owner),
+    });
+    expect(missingPhoto.status).toBe(404);
+
     const invalid = await app.request(
       apiPath(shiftReportsPath),
       jsonRequest(owner, { taxiParkId: parkId, role: "owner" }, broken),
     );
-
-    expect(missing.status).toBe(400);
-    expect(await missing.json()).toEqual({ error: "invalid", fields: { photo4: "required" } });
     expect(invalid.status).toBe(400);
     expect(await invalid.json()).toEqual({ error: "invalid", fields: { photo4: "image" } });
-    expect(memory.calls.create).toBe(0);
+    expect(memory.calls.create).toBe(1);
 
     const tooMany = reportBody({
       photos: Array.from({ length: 11 }, () => photoFile()),
@@ -448,9 +455,10 @@ describe("shift report", () => {
       jsonRequest(owner, { taxiParkId: parkId, role: "owner" }, tooMany),
     );
     expect(rejected.status).toBe(400);
-    expect(memory.calls.create).toBe(0);
+    expect(memory.calls.create).toBe(1);
 
     const extra = reportBody({
+      date: yesterdayKey,
       photos: [photoFile(), photoFile(), photoFile(), photoFile(), photoFile()],
     });
     const created = await app.request(
@@ -458,7 +466,7 @@ describe("shift report", () => {
       jsonRequest(owner, { taxiParkId: parkId, role: "owner" }, extra),
     );
     expect(created.status).toBe(201);
-    const stored = memory.reports[0];
+    const stored = memory.reports[1];
     expect(stored?.photos).toHaveLength(5);
     const fifth = await app.request(apiPath(shiftReportPhotoPath, { id: stored?.id ?? "", slot: "5" }), {
       headers: asUser(owner),
