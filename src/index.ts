@@ -13,7 +13,7 @@ import { createShiftReportRoute } from "./routes/shift-report.js";
 import { createTaxiParkRoute } from "./routes/taxi-park.js";
 import { createTeamRoute } from "./routes/team.js";
 
-const port = 3000;
+const port = Number(process.env.PORT) || 3000;
 const secret = process.env.BETTER_AUTH_SECRET;
 
 if (!secret) {
@@ -106,6 +106,7 @@ app.route("/api", team);
 serve(
   {
     fetch: app.fetch,
+    hostname: "0.0.0.0",
     port,
   },
   (info) => {

@@ -8,6 +8,8 @@
   "scripts": {
     "dev": "node --env-file=.env --import tsx --watch src/index.ts",
     "build": "tsc",
+    "start": "node dist/index.js",
+    "migrate": "node dist/db/apply-auth-bootstrap.js && drizzle-kit migrate",
     "test": "vitest run"
   },
   "dependencies": {
@@ -15,6 +17,7 @@
     "@hono/swagger-ui": "^0.6.2",
     "@hono/zod-openapi": "^1.6.3",
     "better-auth": "^1.7.26",
+    "drizzle-kit": "^0.31.11",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.19",
     "pg": "^8.23.1",
@@ -23,7 +26,6 @@
   "devDependencies": {
     "@types/node": "^26.6.6",
     "@types/pg": "^8.23.1",
-    "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.1"
