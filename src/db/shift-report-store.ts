@@ -8,6 +8,7 @@ import type {
   ShiftReportShift,
   ShiftReportSlot,
   ShiftReportStore,
+  ShiftReportUpdate,
 } from "./shift-report-types.js";
 
 type Database = ReturnType<typeof createDb>;
@@ -132,6 +133,22 @@ async function readReport(
   return row ? recordFromRow(row) : null;
 }
 
+async function readReportById(
+  db: Database,
+  taxiParkId: string,
+  reportId: string,
+): Promise<ShiftReportRecord | null> {
+  const rows = await db
+    .select(reportColumns)
+    .from(shiftReport)
+    .leftJoin(user, eq(shiftReport.createdByUserId, user.id))
+    .where(and(eq(shiftReport.taxiParkId, taxiParkId), eq(shiftReport.id, reportId)))
+    .limit(1);
+
+  const row = rows[0];
+  return row ? recordFromRow(row) : null;
+}
+
 type StoredPhotoRow = {
   photo1: Buffer | null;
   photo1ContentType: string | null;
@@ -173,6 +190,42 @@ function optionalPhoto(photos: ShiftReportPhoto[], index: number) {
   };
 }
 
+function photoColumns(photos: ShiftReportPhoto[]) {
+  const first = optionalPhoto(photos, 0);
+  const second = optionalPhoto(photos, 1);
+  const third = optionalPhoto(photos, 2);
+  const fourth = optionalPhoto(photos, 3);
+  const fifth = optionalPhoto(photos, 4);
+  const sixth = optionalPhoto(photos, 5);
+  const seventh = optionalPhoto(photos, 6);
+  const eighth = optionalPhoto(photos, 7);
+  const ninth = optionalPhoto(photos, 8);
+  const tenth = optionalPhoto(photos, 9);
+
+  return {
+    photo1: first.bytes,
+    photo1ContentType: first.contentType,
+    photo2: second.bytes,
+    photo2ContentType: second.contentType,
+    photo3: third.bytes,
+    photo3ContentType: third.contentType,
+    photo4: fourth.bytes,
+    photo4ContentType: fourth.contentType,
+    photo5: fifth.bytes,
+    photo5ContentType: fifth.contentType,
+    photo6: sixth.bytes,
+    photo6ContentType: sixth.contentType,
+    photo7: seventh.bytes,
+    photo7ContentType: seventh.contentType,
+    photo8: eighth.bytes,
+    photo8ContentType: eighth.contentType,
+    photo9: ninth.bytes,
+    photo9ContentType: ninth.contentType,
+    photo10: tenth.bytes,
+    photo10ContentType: tenth.contentType,
+  };
+}
+
 export async function hasApprovedShift(
   db: Database,
   taxiParkId: string,
@@ -202,16 +255,6 @@ export function createDrizzleShiftReportStore(db: Database): ShiftReportStore {
   return {
     async create(taxiParkId, draft: ShiftReportDraft) {
       const id = crypto.randomUUID();
-      const first = optionalPhoto(draft.photos, 0);
-      const second = optionalPhoto(draft.photos, 1);
-      const third = optionalPhoto(draft.photos, 2);
-      const fourth = optionalPhoto(draft.photos, 3);
-      const fifth = optionalPhoto(draft.photos, 4);
-      const sixth = optionalPhoto(draft.photos, 5);
-      const seventh = optionalPhoto(draft.photos, 6);
-      const eighth = optionalPhoto(draft.photos, 7);
-      const ninth = optionalPhoto(draft.photos, 8);
-      const tenth = optionalPhoto(draft.photos, 9);
 
       try {
         await db.insert(shiftReport).values({
@@ -234,26 +277,7 @@ export function createDrizzleShiftReportStore(db: Database): ShiftReportStore {
           fuel: draft.fuel,
           cashTips: draft.cashTips,
           shiftTotal: draft.shiftTotal,
-          photo1: first.bytes,
-          photo1ContentType: first.contentType,
-          photo2: second.bytes,
-          photo2ContentType: second.contentType,
-          photo3: third.bytes,
-          photo3ContentType: third.contentType,
-          photo4: fourth.bytes,
-          photo4ContentType: fourth.contentType,
-          photo5: fifth.bytes,
-          photo5ContentType: fifth.contentType,
-          photo6: sixth.bytes,
-          photo6ContentType: sixth.contentType,
-          photo7: seventh.bytes,
-          photo7ContentType: seventh.contentType,
-          photo8: eighth.bytes,
-          photo8ContentType: eighth.contentType,
-          photo9: ninth.bytes,
-          photo9ContentType: ninth.contentType,
-          photo10: tenth.bytes,
-          photo10ContentType: tenth.contentType,
+          ...photoColumns(draft.photos),
         });
       } catch (error) {
         if (isUniqueViolation(error)) {
@@ -270,6 +294,48 @@ export function createDrizzleShiftReportStore(db: Database): ShiftReportStore {
       return created;
     },
 
+    async update(taxiParkId, reportId, patch: ShiftReportUpdate) {
+      const existing = await readReportById(db, taxiParkId, reportId);
+      if (!existing) {
+        return null;
+      }
+
+      await db
+        .update(shiftReport)
+        .set({
+          mileageStart: patch.mileageStart,
+          mileageEnd: patch.mileageEnd,
+          cashless: patch.cashless,
+          cash: patch.cash,
+          discount: patch.discount,
+          tip: patch.tip,
+          wash: patch.wash,
+          lineTime: patch.lineTime,
+          cashStart: patch.cashStart,
+          cashEnd: patch.cashEnd,
+          fuel: patch.fuel,
+          cashTips: patch.cashTips,
+          shiftTotal: patch.shiftTotal,
+          ...photoColumns(patch.photos),
+        })
+        .where(and(eq(shiftReport.taxiParkId, taxiParkId), eq(shiftReport.id, reportId)));
+
+      return readReportById(db, taxiParkId, reportId);
+    },
+
+    async remove(taxiParkId, reportId) {
+      const existing = await readReportById(db, taxiParkId, reportId);
+      if (!existing) {
+        return false;
+      }
+
+      await db
+        .delete(shiftReport)
+        .where(and(eq(shiftReport.taxiParkId, taxiParkId), eq(shiftReport.id, reportId)));
+
+      return true;
+    },
+
     async list(taxiParkId, carId) {
       const rows = await db
         .select(reportColumns)
@@ -281,16 +347,8 @@ export function createDrizzleShiftReportStore(db: Database): ShiftReportStore {
       return rows.map((row) => recordFromRow(row));
     },
 
-    async readById(taxiParkId, reportId) {
-      const rows = await db
-        .select(reportColumns)
-        .from(shiftReport)
-        .leftJoin(user, eq(shiftReport.createdByUserId, user.id))
-        .where(and(eq(shiftReport.taxiParkId, taxiParkId), eq(shiftReport.id, reportId)))
-        .limit(1);
-
-      const row = rows[0];
-      return row ? recordFromRow(row) : null;
+    readById(taxiParkId, reportId) {
+      return readReportById(db, taxiParkId, reportId);
     },
 
     read(taxiParkId, carId, date, shift) {

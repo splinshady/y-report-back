@@ -7,6 +7,7 @@ import type {
   ShiftReportShift,
   ShiftReportSlot,
   ShiftReportStore,
+  ShiftReportUpdate,
 } from "../db/shift-report-types.js";
 import {
   createShiftReportRoute,
@@ -161,7 +162,7 @@ function publicReport(report: StoredReport): ShiftReportRecord {
 
 function createMemoryStore() {
   const reports: StoredReport[] = [];
-  const calls = { create: 0, read: 0, readPhoto: 0, list: 0, readById: 0 };
+  const calls = { create: 0, update: 0, remove: 0, read: 0, readPhoto: 0, list: 0, readById: 0 };
 
   const store: ShiftReportStore = {
     async create(taxiParkId, draft: ShiftReportDraft) {
@@ -205,6 +206,42 @@ function createMemoryStore() {
       };
       reports.push(report);
       return publicReport(report);
+    },
+    async update(taxiParkId, reportId, patch: ShiftReportUpdate) {
+      calls.update += 1;
+      const report = reports.find((item) => item.taxiParkId === taxiParkId && item.id === reportId);
+      if (!report) {
+        return null;
+      }
+
+      report.mileageStart = patch.mileageStart;
+      report.mileageEnd = patch.mileageEnd;
+      report.cashless = patch.cashless;
+      report.cash = patch.cash;
+      report.discount = patch.discount;
+      report.tip = patch.tip;
+      report.wash = patch.wash;
+      report.lineTime = patch.lineTime;
+      report.cashStart = patch.cashStart;
+      report.cashEnd = patch.cashEnd;
+      report.fuel = patch.fuel;
+      report.cashTips = patch.cashTips;
+      report.shiftTotal = patch.shiftTotal;
+      report.photos = patch.photos.map((item) => ({
+        contentType: item.contentType,
+        bytes: Buffer.from(item.bytes),
+      }));
+      return publicReport(report);
+    },
+    async remove(taxiParkId, reportId) {
+      calls.remove += 1;
+      const index = reports.findIndex((item) => item.taxiParkId === taxiParkId && item.id === reportId);
+      if (index < 0) {
+        return false;
+      }
+
+      reports.splice(index, 1);
+      return true;
     },
     async list(taxiParkId, requestCarId) {
       calls.list += 1;
@@ -330,12 +367,42 @@ function jsonRequest(
   actor: { id: string; name: string } | null,
   membership: ParkMembership | null,
   body: unknown,
+  method: "POST" | "PUT" = "POST",
 ) {
   return {
-    method: "POST" as const,
+    method,
     headers: { ...asUser(actor, membership), "content-type": "application/json" },
     body: JSON.stringify(body),
   };
+}
+
+function updateBody(
+  overrides: {
+    mileageStart?: number | null;
+    cashTips?: number | null;
+    shiftTotal?: number;
+    photos?: Array<{ slot: number } | { contentType: string; data: string }>;
+  } = {},
+) {
+  const body: Record<string, unknown> = {
+    ...enteredNumbers,
+    photos: [{ slot: 1 }, { slot: 2 }, { slot: 3 }, { slot: 4 }],
+  };
+
+  if ("mileageStart" in overrides) {
+    body.mileageStart = overrides.mileageStart;
+  }
+  if ("cashTips" in overrides) {
+    body.cashTips = overrides.cashTips;
+  }
+  if (overrides.shiftTotal != null) {
+    body.shiftTotal = overrides.shiftTotal;
+  }
+  if ("photos" in overrides) {
+    body.photos = overrides.photos;
+  }
+
+  return body;
 }
 
 function approved(id: string, date: string, shift: ShiftReportShift, taxiParkId = parkId): ShiftInput {
@@ -359,7 +426,7 @@ describe("shift report", () => {
     expect(read.status).toBe(401);
     expect(photo.status).toBe(401);
     expect(await created.json()).toEqual({ error: "unauthorized" });
-    expect(memory.calls).toEqual({ create: 0, read: 0, readPhoto: 0, list: 0, readById: 0 });
+    expect(memory.calls).toEqual({ create: 0, update: 0, remove: 0, read: 0, readPhoto: 0, list: 0, readById: 0 });
   });
 
   it("без таксопарка не создаёт и не читает отчёт", async () => {
@@ -412,9 +479,11 @@ describe("shift report", () => {
       shift: "day",
       ...zeroNumbers(),
       cashTips: null,
+      canEdit: true,
+      canEditCashTips: true,
       driver: { name: owner.name, image: null },
     });
-    expect(await read.json()).toMatchObject({ ...zeroNumbers(), cashTips: null });
+    expect(await read.json()).toMatchObject({ ...zeroNumbers(), cashTips: null, canEdit: true, canEditCashTips: true });
   });
 
   it("пустой массив фото создаёт отчёт, не-изображение и 11 фото отклоняются", async () => {
@@ -595,8 +664,11 @@ describe("shift report", () => {
       date: todayKey,
       shift: "day",
       ...enteredNumbers,
+      canEdit: true,
+      canEditCashTips: true,
       driver: { name: owner.name, image: null },
     });
+    expect(JSON.stringify(body)).not.toContain("createdByUserId");
 
     const photo = await app.request(apiPath(shiftReportPhotoPath, { id: body.id, slot: "2" }), {
       headers: asUser(owner),
@@ -692,7 +764,277 @@ describe("shift report", () => {
         { shift: "night" },
       ],
     });
-    expect(await byId.json()).toMatchObject({ id: dayReport.id, shiftTotal: enteredNumbers.shiftTotal });
+    expect(await byId.json()).toMatchObject({
+      id: dayReport.id,
+      shiftTotal: enteredNumbers.shiftTotal,
+      canEdit: true,
+      canEditCashTips: true,
+    });
     expect(foreign.status).toBe(404);
+  });
+
+  it("чтение отдаёт canEdit автору и владельцу, чужому работнику нет", async () => {
+    const memory = createMemoryStore();
+    const app = createApp(memory.store, [approved(carId, todayKey, "day")]);
+    const created = await app.request(
+      apiPath(shiftReportsPath),
+      jsonRequest(worker, { taxiParkId: parkId, role: "worker" }, reportBody()),
+    );
+    const saved = shiftReportSchema.parse(await created.json());
+    const otherWorker = { id: "user-clara", name: "Клара" };
+
+    const authorRead = await app.request(apiPath(shiftReportByIdPath, { id: saved.id }), {
+      headers: asUser(worker, { taxiParkId: parkId, role: "worker" }),
+    });
+    const ownerRead = await app.request(apiPath(shiftReportByIdPath, { id: saved.id }), {
+      headers: asUser(owner),
+    });
+    const otherRead = await app.request(apiPath(shiftReportByIdPath, { id: saved.id }), {
+      headers: asUser(otherWorker, { taxiParkId: parkId, role: "worker" }),
+    });
+
+    const authorBody = await authorRead.json();
+    const ownerBody = await ownerRead.json();
+    const otherBody = await otherRead.json();
+    expect(authorBody).toMatchObject({ canEdit: true, canEditCashTips: true, cashTips: enteredNumbers.cashTips });
+    expect(ownerBody).toMatchObject({ canEdit: true, canEditCashTips: false, cashTips: null });
+    expect(otherBody).toMatchObject({ canEdit: false, canEditCashTips: false, cashTips: null });
+    expect(JSON.stringify(otherBody)).not.toContain("createdByUserId");
+  });
+
+  it("автор меняет числа, фото и чаевые, машина дата и смена остаются", async () => {
+    const memory = createMemoryStore();
+    const app = createApp(memory.store, [approved(carId, todayKey, "day")]);
+    const created = await app.request(
+      apiPath(shiftReportsPath),
+      jsonRequest(worker, { taxiParkId: parkId, role: "worker" }, reportBody()),
+    );
+    const saved = shiftReportSchema.parse(await created.json());
+
+    const updated = await app.request(
+      apiPath(shiftReportByIdPath, { id: saved.id }),
+      jsonRequest(
+        worker,
+        { taxiParkId: parkId, role: "worker" },
+        updateBody({
+          cashTips: 9,
+          shiftTotal: 21,
+          photos: [{ slot: 2 }, photoFile(), { slot: 1 }],
+        }),
+        "PUT",
+      ),
+    );
+    const body = shiftReportSchema.parse(await updated.json());
+    const firstPhoto = await app.request(apiPath(shiftReportPhotoPath, { id: saved.id, slot: "1" }), {
+      headers: asUser(worker, { taxiParkId: parkId, role: "worker" }),
+    });
+    const thirdPhoto = await app.request(apiPath(shiftReportPhotoPath, { id: saved.id, slot: "3" }), {
+      headers: asUser(worker, { taxiParkId: parkId, role: "worker" }),
+    });
+    const fourthPhoto = await app.request(apiPath(shiftReportPhotoPath, { id: saved.id, slot: "4" }), {
+      headers: asUser(worker, { taxiParkId: parkId, role: "worker" }),
+    });
+
+    expect(updated.status).toBe(200);
+    expect(body).toMatchObject({
+      id: saved.id,
+      carId,
+      date: todayKey,
+      shift: "day",
+      cashTips: 9,
+      shiftTotal: 21,
+      canEdit: true,
+      canEditCashTips: true,
+    });
+    expect(memory.reports[0]?.createdByUserId).toBe(worker.id);
+    expect(memory.reports[0]?.photos).toHaveLength(3);
+    expect(firstPhoto.status).toBe(200);
+    expect(thirdPhoto.status).toBe(200);
+    expect(fourthPhoto.status).toBe(404);
+  });
+
+  it("пустое число и битое фото не меняют отчёт", async () => {
+    const memory = createMemoryStore();
+    const app = createApp(memory.store, [approved(carId, todayKey, "day")]);
+    const created = await app.request(
+      apiPath(shiftReportsPath),
+      jsonRequest(owner, { taxiParkId: parkId, role: "owner" }, reportBody()),
+    );
+    const saved = shiftReportSchema.parse(await created.json());
+    const empty = updateBody();
+    delete empty.mileageEnd;
+
+    const missingNumber = await app.request(
+      apiPath(shiftReportByIdPath, { id: saved.id }),
+      jsonRequest(owner, { taxiParkId: parkId, role: "owner" }, empty, "PUT"),
+    );
+    const brokenPhoto = await app.request(
+      apiPath(shiftReportByIdPath, { id: saved.id }),
+      jsonRequest(
+        owner,
+        { taxiParkId: parkId, role: "owner" },
+        updateBody({ photos: [{ contentType: "image/png", data: "aaaa" }] }),
+        "PUT",
+      ),
+    );
+
+    expect(missingNumber.status).toBe(400);
+    expect(await missingNumber.json()).toEqual({ error: "invalid", fields: { mileageEnd: "required" } });
+    expect(brokenPhoto.status).toBe(400);
+    expect(await brokenPhoto.json()).toEqual({ error: "invalid", fields: { photo1: "image" } });
+    expect(memory.reports[0]?.shiftTotal).toBe(enteredNumbers.shiftTotal);
+  });
+
+  it("чужой работник не меняет и не удаляет отчёт", async () => {
+    const memory = createMemoryStore();
+    const app = createApp(memory.store, [approved(carId, todayKey, "day")]);
+    const created = await app.request(
+      apiPath(shiftReportsPath),
+      jsonRequest(worker, { taxiParkId: parkId, role: "worker" }, reportBody()),
+    );
+    const saved = shiftReportSchema.parse(await created.json());
+    const otherWorker = { id: "user-clara", name: "Клара" };
+    const membership = { taxiParkId: parkId, role: "worker" as const };
+
+    const updated = await app.request(
+      apiPath(shiftReportByIdPath, { id: saved.id }),
+      jsonRequest(otherWorker, membership, updateBody({ shiftTotal: 99 }), "PUT"),
+    );
+    const removed = await app.request(apiPath(shiftReportByIdPath, { id: saved.id }), {
+      method: "DELETE",
+      headers: asUser(otherWorker, membership),
+    });
+    const stillThere = await app.request(apiPath(shiftReportByIdPath, { id: saved.id }), {
+      headers: asUser(worker, membership),
+    });
+
+    expect(updated.status).toBe(403);
+    expect(await updated.json()).toEqual({ error: "forbidden" });
+    expect(removed.status).toBe(403);
+    expect(memory.calls.update).toBe(0);
+    expect(memory.calls.remove).toBe(0);
+    expect(await stillThere.json()).toMatchObject({ shiftTotal: enteredNumbers.shiftTotal });
+  });
+
+  it("владелец правит чужой отчёт и не затирает чаевые наличные", async () => {
+    const memory = createMemoryStore();
+    const app = createApp(memory.store, [approved(carId, todayKey, "day")]);
+    const created = await app.request(
+      apiPath(shiftReportsPath),
+      jsonRequest(worker, { taxiParkId: parkId, role: "worker" }, reportBody()),
+    );
+    const saved = shiftReportSchema.parse(await created.json());
+
+    const updated = await app.request(
+      apiPath(shiftReportByIdPath, { id: saved.id }),
+      jsonRequest(owner, { taxiParkId: parkId, role: "owner" }, updateBody({ cashTips: 99, shiftTotal: 18 }), "PUT"),
+    );
+    const ownerRead = await app.request(apiPath(shiftReportByIdPath, { id: saved.id }), {
+      headers: asUser(owner),
+    });
+    const authorRead = await app.request(apiPath(shiftReportByIdPath, { id: saved.id }), {
+      headers: asUser(worker, { taxiParkId: parkId, role: "worker" }),
+    });
+
+    expect(updated.status).toBe(200);
+    expect(await ownerRead.json()).toMatchObject({ shiftTotal: 18, cashTips: null, canEdit: true, canEditCashTips: false });
+    expect(await authorRead.json()).toMatchObject({ shiftTotal: 18, cashTips: enteredNumbers.cashTips });
+    expect(memory.reports[0]?.cashTips).toBe(enteredNumbers.cashTips);
+  });
+
+  it("правка проходит без утверждённой смены", async () => {
+    const shifts: ShiftInput[] = [approved(carId, todayKey, "day")];
+    const memory = createMemoryStore();
+    const app = createApp(memory.store, shifts);
+    const created = await app.request(
+      apiPath(shiftReportsPath),
+      jsonRequest(owner, { taxiParkId: parkId, role: "owner" }, reportBody()),
+    );
+    const saved = shiftReportSchema.parse(await created.json());
+    shifts[0] = { taxiParkId: parkId, carId, date: todayKey, shift: "day", status: "rejected" };
+
+    const updated = await app.request(
+      apiPath(shiftReportByIdPath, { id: saved.id }),
+      jsonRequest(owner, { taxiParkId: parkId, role: "owner" }, updateBody({ shiftTotal: 12 }), "PUT"),
+    );
+
+    expect(updated.status).toBe(200);
+    expect(await updated.json()).toMatchObject({ shiftTotal: 12, date: todayKey, shift: "day" });
+  });
+
+  it("автор и владелец удаляют отчёт, после удаления смену можно создать снова", async () => {
+    const memory = createMemoryStore();
+    const app = createApp(memory.store, [approved(carId, todayKey, "day")]);
+    const membership = { taxiParkId: parkId, role: "owner" as const };
+    const created = await app.request(
+      apiPath(shiftReportsPath),
+      jsonRequest(worker, { taxiParkId: parkId, role: "worker" }, reportBody()),
+    );
+    const saved = shiftReportSchema.parse(await created.json());
+
+    const removed = await app.request(apiPath(shiftReportByIdPath, { id: saved.id }), {
+      method: "DELETE",
+      headers: asUser(worker, { taxiParkId: parkId, role: "worker" }),
+    });
+    const missing = await app.request(apiPath(shiftReportByIdPath, { id: saved.id }), {
+      headers: asUser(owner),
+    });
+    const listed = await app.request(`${apiPath(shiftReportsPath)}?carId=${encodeURIComponent(carId)}`, {
+      headers: asUser(owner),
+    });
+    const createdAgain = await app.request(
+      apiPath(shiftReportsPath),
+      jsonRequest(owner, membership, reportBody()),
+    );
+
+    expect(removed.status).toBe(200);
+    expect(await removed.json()).toEqual({ ok: true });
+    expect(missing.status).toBe(404);
+    expect(await listed.json()).toEqual({ reports: [] });
+    expect(createdAgain.status).toBe(201);
+  });
+
+  it("чужой таксопарк не меняет и не удаляет отчёт", async () => {
+    const memory = createMemoryStore();
+    const app = createApp(memory.store, [approved(carId, todayKey, "day")]);
+    const created = await app.request(
+      apiPath(shiftReportsPath),
+      jsonRequest(owner, { taxiParkId: parkId, role: "owner" }, reportBody()),
+    );
+    const saved = shiftReportSchema.parse(await created.json());
+    const foreignMembership = { taxiParkId: otherParkId, role: "owner" as const };
+
+    const updated = await app.request(
+      apiPath(shiftReportByIdPath, { id: saved.id }),
+      jsonRequest(owner, foreignMembership, updateBody({ shiftTotal: 3 }), "PUT"),
+    );
+    const removed = await app.request(apiPath(shiftReportByIdPath, { id: saved.id }), {
+      method: "DELETE",
+      headers: asUser(owner, foreignMembership),
+    });
+    const ownRead = await app.request(apiPath(shiftReportByIdPath, { id: saved.id }), {
+      headers: asUser(owner),
+    });
+
+    expect(updated.status).toBe(404);
+    expect(removed.status).toBe(404);
+    expect(await ownRead.json()).toMatchObject({ shiftTotal: enteredNumbers.shiftTotal });
+  });
+
+  it("нет отчёта в парке — 404 на правку и удаление", async () => {
+    const memory = createMemoryStore();
+    const app = createApp(memory.store, [approved(carId, todayKey, "day")]);
+
+    const updated = await app.request(
+      apiPath(shiftReportByIdPath, { id: "missing-report" }),
+      jsonRequest(owner, { taxiParkId: parkId, role: "owner" }, updateBody(), "PUT"),
+    );
+    const removed = await app.request(apiPath(shiftReportByIdPath, { id: "missing-report" }), {
+      method: "DELETE",
+      headers: asUser(owner),
+    });
+
+    expect(updated.status).toBe(404);
+    expect(removed.status).toBe(404);
   });
 });
