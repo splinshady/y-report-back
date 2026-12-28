@@ -45,8 +45,18 @@ export type ShiftReportDraft = ShiftReportNumbers & {
   driver: ShiftReportDriver & { id: string };
 };
 
+export type ShiftReportUpdate = ShiftReportNumbers & {
+  photos: ShiftReportPhoto[];
+};
+
 export type ShiftReportStore = {
   create: (taxiParkId: string, draft: ShiftReportDraft) => Promise<ShiftReportRecord | "conflict">;
+  update: (
+    taxiParkId: string,
+    reportId: string,
+    patch: ShiftReportUpdate,
+  ) => Promise<ShiftReportRecord | null>;
+  remove: (taxiParkId: string, reportId: string) => Promise<boolean>;
   list: (taxiParkId: string, carId: string) => Promise<ShiftReportRecord[]>;
   readById: (taxiParkId: string, reportId: string) => Promise<ShiftReportRecord | null>;
   read: (

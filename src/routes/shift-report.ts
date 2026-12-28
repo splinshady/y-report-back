@@ -37,6 +37,8 @@ export const shiftReportSchema = z.object({
   fuel: z.number(),
   cashTips: z.number().nullable(),
   shiftTotal: z.number(),
+  canEdit: z.boolean(),
+  canEditCashTips: z.boolean(),
   driver: z.object({
     name: z.string(),
     image: z.string().nullable(),
@@ -111,10 +113,7 @@ const shiftReportErrorSchema = z.object({
 
 type ShiftReportFieldErrors = z.infer<typeof shiftReportFieldsSchema>;
 
-const createShiftReportBodySchema = z.object({
-  carId: z.string(),
-  date: z.string(),
-  shift: shiftReportShiftSchema,
+const shiftReportNumbersSchema = {
   mileageStart: z.number(),
   mileageEnd: z.number(),
   cashless: z.number(),
@@ -128,7 +127,29 @@ const createShiftReportBodySchema = z.object({
   fuel: z.number(),
   cashTips: z.number().nullable(),
   shiftTotal: z.number(),
+};
+
+const createShiftReportBodySchema = z.object({
+  carId: z.string(),
+  date: z.string(),
+  shift: shiftReportShiftSchema,
+  ...shiftReportNumbersSchema,
   photos: z.array(photoFileSchema).max(shiftReportPhotoMax),
+});
+
+const keptPhotoSchema = z.object({
+  slot: z.number().int().min(1).max(shiftReportPhotoMax),
+});
+
+const updatePhotoSchema = z.union([keptPhotoSchema, photoFileSchema]);
+
+const updateShiftReportBodySchema = z.object({
+  ...shiftReportNumbersSchema,
+  photos: z.array(updatePhotoSchema).max(shiftReportPhotoMax),
+});
+
+const removedSchema = z.object({
+  ok: z.literal(true),
 });
 
 const errorResponse = {
@@ -200,6 +221,43 @@ const createShiftReportRouteDef = createRoute({
     403: errorResponse,
     404: errorResponse,
     409: errorResponse,
+  },
+});
+
+const updateShiftReportRouteDef = createRoute({
+  method: "put",
+  path: shiftReportByIdPath,
+  responses: {
+    200: {
+      description: "Отчёт изменён",
+      content: {
+        "application/json": {
+          schema: shiftReportSchema,
+        },
+      },
+    },
+    400: errorResponse,
+    401: errorResponse,
+    403: errorResponse,
+    404: errorResponse,
+  },
+});
+
+const deleteShiftReportRouteDef = createRoute({
+  method: "delete",
+  path: shiftReportByIdPath,
+  responses: {
+    200: {
+      description: "Отчёт удалён",
+      content: {
+        "application/json": {
+          schema: removedSchema,
+        },
+      },
+    },
+    401: errorResponse,
+    403: errorResponse,
+    404: errorResponse,
   },
 });
 
@@ -321,6 +379,29 @@ function shiftReportInputErrors(body: unknown): ShiftReportFieldErrors | null {
   return null;
 }
 
+function shiftReportUpdateErrors(body: unknown): ShiftReportFieldErrors | null {
+  const normalized = withDefaultFuel(body);
+  const raw = rawRecord(normalized);
+  const parsed = updateShiftReportBodySchema.safeParse(normalized);
+  if (!parsed.success) {
+    const fields: ShiftReportFieldErrors = {};
+    for (const issue of parsed.error.issues) {
+      assignIssue(fields, issue.path, raw);
+    }
+    return fields;
+  }
+
+  return null;
+}
+
+function isKeptPhoto(photo: z.infer<typeof updatePhotoSchema>): photo is z.infer<typeof keptPhotoSchema> {
+  return "slot" in photo;
+}
+
+function canEditReport(report: ShiftReportRecord, viewerId: string, role: ParkMembership["role"]) {
+  return report.createdByUserId === viewerId || role === "owner";
+}
+
 function readShift(value: string | undefined): ShiftReportShift | null {
   if (value === "day" || value === "night") {
     return value;
@@ -329,10 +410,13 @@ function readShift(value: string | undefined): ShiftReportShift | null {
   return null;
 }
 
-function forViewer(report: ShiftReportRecord, viewerId: string) {
+function forViewer(report: ShiftReportRecord, viewerId: string, role: ParkMembership["role"]) {
+  const { createdByUserId: _createdByUserId, ...visible } = report;
   return {
-    ...report,
+    ...visible,
     cashTips: report.createdByUserId === viewerId ? report.cashTips : null,
+    canEdit: canEditReport(report, viewerId, role),
+    canEditCashTips: report.createdByUserId === viewerId,
   };
 }
 
@@ -402,7 +486,7 @@ export function createShiftReportRoute(options: {
       const reports = await options.store.list(access.membership.taxiParkId, car.id);
       return c.json(
         shiftReportListSchema.parse({
-          reports: reports.map((report) => forViewer(report, access.actor.id)),
+          reports: reports.map((report) => forViewer(report, access.actor.id, access.membership.role)),
         }),
         200,
       );
@@ -419,7 +503,7 @@ export function createShiftReportRoute(options: {
       return c.json({ error: "missing" as const }, 404);
     }
 
-    return c.json(shiftReportSchema.parse(forViewer(report, access.actor.id)), 200);
+    return c.json(shiftReportSchema.parse(forViewer(report, access.actor.id, access.membership.role)), 200);
   });
 
   route.openapi(readShiftReportByIdRoute, async (c) => {
@@ -440,7 +524,7 @@ export function createShiftReportRoute(options: {
       return c.json({ error: "missing" as const }, 404);
     }
 
-    return c.json(shiftReportSchema.parse(forViewer(report, access.actor.id)), 200);
+    return c.json(shiftReportSchema.parse(forViewer(report, access.actor.id, access.membership.role)), 200);
   });
 
   route.openapi(createShiftReportRouteDef, async (c) => {
@@ -514,7 +598,123 @@ export function createShiftReportRoute(options: {
       return c.json(shiftReportErrorSchema.parse({ error: "conflict", form: "duplicate" }), 409);
     }
 
-    return c.json(shiftReportSchema.parse(forViewer(created, access.actor.id)), 201);
+    return c.json(shiftReportSchema.parse(forViewer(created, access.actor.id, access.membership.role)), 201);
+  });
+
+  route.openapi(updateShiftReportRouteDef, async (c) => {
+    const access = await readMember(c.req.raw.headers);
+    if ("error" in access) {
+      return access.error === "unauthorized"
+        ? c.json({ error: "unauthorized" as const }, 401)
+        : c.json({ error: "forbidden" as const }, 403);
+    }
+
+    const reportId = c.req.param("id");
+    if (!reportId) {
+      return c.json({ error: "missing" as const }, 404);
+    }
+
+    const report = await options.store.readById(access.membership.taxiParkId, reportId);
+    if (!report) {
+      return c.json({ error: "missing" as const }, 404);
+    }
+
+    if (!canEditReport(report, access.actor.id, access.membership.role)) {
+      return c.json({ error: "forbidden" as const }, 403);
+    }
+
+    const json: unknown = withDefaultFuel(await c.req.json().catch(() => null));
+    const inputErrors = shiftReportUpdateErrors(json);
+    if (inputErrors) {
+      return c.json(invalidBody(inputErrors), 400);
+    }
+
+    const parsed = updateShiftReportBodySchema.parse(json);
+    const photos: ShiftReportPhoto[] = [];
+    const photoErrors: ShiftReportFieldErrors = {};
+    for (const [index, photo] of parsed.photos.entries()) {
+      const key = photoField(index);
+      if (isKeptPhoto(photo)) {
+        const stored = await options.store.readPhoto(
+          access.membership.taxiParkId,
+          report.id,
+          photo.slot as ShiftReportSlot,
+        );
+        if (stored === "missing") {
+          if (key) {
+            photoErrors[key] = "image";
+          }
+          continue;
+        }
+        photos.push(stored);
+        continue;
+      }
+
+      const decoded = decodeCarPhoto(photo.contentType, photo.data);
+      if (!decoded) {
+        if (key) {
+          photoErrors[key] = "image";
+        }
+        continue;
+      }
+      photos.push(decoded);
+    }
+    if (Object.keys(photoErrors).length > 0) {
+      return c.json(invalidBody(photoErrors), 400);
+    }
+
+    const cashTips = report.createdByUserId === access.actor.id ? parsed.cashTips : report.cashTips;
+    const updated = await options.store.update(access.membership.taxiParkId, report.id, {
+      mileageStart: parsed.mileageStart,
+      mileageEnd: parsed.mileageEnd,
+      cashless: parsed.cashless,
+      cash: parsed.cash,
+      discount: parsed.discount,
+      tip: parsed.tip,
+      wash: parsed.wash,
+      lineTime: parsed.lineTime,
+      cashStart: parsed.cashStart,
+      cashEnd: parsed.cashEnd,
+      fuel: parsed.fuel,
+      cashTips,
+      shiftTotal: parsed.shiftTotal,
+      photos,
+    });
+    if (!updated) {
+      return c.json({ error: "missing" as const }, 404);
+    }
+
+    return c.json(shiftReportSchema.parse(forViewer(updated, access.actor.id, access.membership.role)), 200);
+  });
+
+  route.openapi(deleteShiftReportRouteDef, async (c) => {
+    const access = await readMember(c.req.raw.headers);
+    if ("error" in access) {
+      return access.error === "unauthorized"
+        ? c.json({ error: "unauthorized" as const }, 401)
+        : c.json({ error: "forbidden" as const }, 403);
+    }
+
+    const reportId = c.req.param("id");
+    if (!reportId) {
+      return c.json({ error: "missing" as const }, 404);
+    }
+
+    const report = await options.store.readById(access.membership.taxiParkId, reportId);
+    if (!report) {
+      return c.json({ error: "missing" as const }, 404);
+    }
+
+    if (!canEditReport(report, access.actor.id, access.membership.role)) {
+      return c.json({ error: "forbidden" as const }, 403);
+    }
+
+    const removed = await options.store.remove(access.membership.taxiParkId, report.id);
+    if (!removed) {
+      return c.json({ error: "missing" as const }, 404);
+    }
+
+    return c.json({ ok: true as const }, 200);
   });
 
   route.get(shiftReportPhotoPath.replaceAll("{id}", ":id").replaceAll("{slot}", ":slot"), async (c) => {
