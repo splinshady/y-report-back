@@ -5,6 +5,7 @@ export const scheduleRequestsPath = "/schedule/requests";
 export const scheduleRequestApprovePath = "/schedule/requests/{id}/approve";
 export const scheduleRequestRejectPath = "/schedule/requests/{id}/reject";
 export const scheduleRequestDeletePath = "/schedule/requests/{id}";
+export const scheduleRequestUpdatePath = "/schedule/requests/{id}";
 
 const scheduleShiftSchema = z.enum(["day", "night"]);
 
@@ -27,6 +28,7 @@ export const scheduleRequestSchema = z.object({
   approvedBy: scheduleActorSchema.nullable(),
   rejectedBy: scheduleActorSchema.nullable(),
   days: z.array(scheduleDaySchema),
+  hasReport: z.boolean(),
 });
 
 export const scheduleRequestsResponseSchema = z.object({
@@ -39,6 +41,10 @@ const scheduleErrorSchema = z.object({
 
 const createScheduleRequestBodySchema = z.object({
   carId: z.string(),
+  days: z.array(scheduleDaySchema).min(1),
+});
+
+const updateScheduleRequestBodySchema = z.object({
   days: z.array(scheduleDaySchema).min(1),
 });
 
@@ -128,6 +134,27 @@ const deleteRoute = createRoute({
     401: errorResponse,
     403: errorResponse,
     404: errorResponse,
+    409: errorResponse,
+  },
+});
+
+const updateRoute = createRoute({
+  method: "patch",
+  path: scheduleRequestUpdatePath,
+  responses: {
+    200: {
+      description: "Дни заявки изменены",
+      content: {
+        "application/json": {
+          schema: scheduleRequestSchema,
+        },
+      },
+    },
+    400: errorResponse,
+    401: errorResponse,
+    403: errorResponse,
+    404: errorResponse,
+    409: errorResponse,
   },
 });
 
@@ -304,6 +331,43 @@ export function createScheduleRoute(options: {
     return c.json(scheduleRequestSchema.parse(updated), 200);
   });
 
+  route.openapi(updateRoute, async (c) => {
+    const access = await readMember(c.req.raw.headers);
+    if ("error" in access) {
+      return access.error === "unauthorized"
+        ? c.json({ error: "unauthorized" as const }, 401)
+        : c.json({ error: "forbidden" as const }, 403);
+    }
+
+    const json: unknown = await c.req.json().catch(() => null);
+    const parsed = updateScheduleRequestBodySchema.safeParse(json);
+    if (!parsed.success || !daysAreValid(parsed.data.days)) {
+      return c.json({ error: "invalid" as const }, 400);
+    }
+
+    const updated = await options.store.update(
+      access.membership.taxiParkId,
+      access.actor,
+      access.membership.role,
+      c.req.param("id"),
+      parsed.data.days,
+    );
+    if (updated === "missing") {
+      return c.json({ error: "missing" as const }, 404);
+    }
+    if (updated === "forbidden") {
+      return c.json({ error: "forbidden" as const }, 403);
+    }
+    if (updated === "none") {
+      return c.json({ error: "none" as const }, 409);
+    }
+    if (updated === "conflict") {
+      return c.json({ error: "conflict" as const }, 409);
+    }
+
+    return c.json(scheduleRequestSchema.parse(updated), 200);
+  });
+
   route.openapi(deleteRoute, async (c) => {
     const access = await readMember(c.req.raw.headers);
     if ("error" in access) {
@@ -315,6 +379,9 @@ export function createScheduleRoute(options: {
     const removed = await options.store.remove(access.membership.taxiParkId, c.req.param("id"));
     if (removed === "missing") {
       return c.json({ error: "missing" as const }, 404);
+    }
+    if (removed === "conflict") {
+      return c.json({ error: "conflict" as const }, 409);
     }
 
     return c.json({ ok: true as const }, 200);

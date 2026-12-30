@@ -21,6 +21,7 @@ export type ScheduleRequestRecord = {
   approvedBy: ScheduleActor | null;
   rejectedBy: ScheduleActor | null;
   days: ScheduleDay[];
+  hasReport: boolean;
 };
 
 export type ScheduleStore = {
@@ -31,6 +32,13 @@ export type ScheduleStore = {
     actor: ScheduleActor,
     days: ScheduleDay[],
   ) => Promise<ScheduleRequestRecord | "conflict">;
+  update: (
+    taxiParkId: string,
+    actor: ScheduleActor,
+    role: "owner" | "worker",
+    requestId: string,
+    days: ScheduleDay[],
+  ) => Promise<ScheduleRequestRecord | "missing" | "none" | "conflict" | "forbidden">;
   approve: (
     taxiParkId: string,
     actor: ScheduleActor,
@@ -41,5 +49,5 @@ export type ScheduleStore = {
     actor: ScheduleActor,
     requestId: string,
   ) => Promise<ScheduleRequestRecord | "missing" | "none">;
-  remove: (taxiParkId: string, requestId: string) => Promise<"missing" | "deleted">;
+  remove: (taxiParkId: string, requestId: string) => Promise<"missing" | "deleted" | "conflict">;
 };
